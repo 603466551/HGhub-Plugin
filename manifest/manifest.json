@@ -201,8 +201,8 @@
     {
       "id": "dyttzy.source",
       "name": "电影天堂资源",
-      "version": "1.0.0",
-      "description": "电影天堂资源（dyttzy.tv）采集接口单文件数据源：caiji.dyttzyapi.com 与 api.dyttcj.com 同一份接口，ac=detail 一次带全量字段与 vod_play_url，8.5 万条片库、4269 页可翻；分类树照接口返回的 class 建父子两级，父栏目自身不挂条目，列表按子栏目顺序接续翻页直到走完；每条作品带两组地址——dyttm3u8 是直连清单（优先，排第一）、dytt 是站点分享页，只有分享页的条目改走 external 交给系统浏览器；首页给今日更新与五个大栏目；全站栏目原样给出（含伦理片），故声明 mature；CDN 家族对非 CN 出口返回 403 region denied，插件不做地域探测，直接交地址给宿主",
+      "version": "1.0.1",
+      "description": "电影天堂资源（dyttzy.tv）采集接口单文件数据源：caiji.dyttzyapi.com 与 api.dyttcj.com 同一份接口，ac=detail 一次带全量字段与 vod_play_url，8.5 万条片库、4269 页可翻；分类树照 class 建父子两级，父栏目自身不挂条目，列表按子栏目顺序接续翻页；每条作品两组地址——dyttm3u8 直连清单优先，dytt 分享页在无直连时改走 external 交给浏览器；首页给今日更新与五个大栏目；媒体请求带站点同源 Referer 与浏览器 UA（分流域名对裸请求敏感），解析前先探一次清单、两种请求头都不通时把状态写进插件日志便于定位；全站栏目原样给出（含伦理片），故声明 mature",
       "url": "../plugins/dyttzy.source.js"
     }
   ]

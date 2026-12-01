@@ -1,14 +1,24 @@
 export const meta = {
   id: 'dyttzy.source',
   name: '电影天堂资源',
-  version: '1.0.0',
+  version: '1.0.1',
   mature: true,
   protocol: 1,
   kind: 'source',
   description:
     '电影天堂资源（dyttzy.tv）采集接口单文件数据源：首页分区、电影/剧集/综艺/动漫分类树、关键词搜索、详情与 m3u8 直连播放；8.5 万条片库，父栏目按子栏目顺序走通全部条目；只有分享页的条目改走外部打开。',
   timeouts: { read: 20, playback: 25 },
+  // 分流域名（vip.dytt-* / svip.dyttplay1 / play.dyttzyv）对裸请求很敏感，
+  // 站点自己的播放页是从 www.dyttzy.tv 发起的，带上同源 Referer 与浏览器 UA 再试。
+  defaultHeaders: {
+    Referer: 'https://www.dyttzy.tv/',
+    'User-Agent':
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  },
 };
+
+const REFERER = 'https://www.dyttzy.tv/';
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 // 站点自己的接口与同源备份，两者返回一致。
 const APIS = [
@@ -156,6 +166,32 @@ function parsePlaylists(row) {
     });
   });
   return playlists;
+}
+
+// 探测清单能不能取到：返回 { ok, note }。只用来诊断和挑请求头，绝不拿它拦播放——
+// 本机探不通不等于客户端播不了，宿主的播放器自带重试与 refresh。
+async function probeManifest(hg, url, headers, ctx) {
+  try {
+    const res = await hg.http.fetch({
+      url,
+      responseType: 'text',
+      headers,
+      timeoutMs: 7000,
+      retry: 0,
+      maxBytes: 256 * 1024,
+      signal: ctx.signal,
+    });
+    const body = norm(res.data);
+    if (res.ok && body.trimStart().startsWith('#EXTM3U')) return { ok: true, note: `HTTP ${res.status} 清单正常` };
+    const region = /region has been denied/i.test(body);
+    return {
+      ok: false,
+      note: `HTTP ${res.status}${region ? ' 地域封锁(region denied)' : body ? ' ' + body.replace(/\s+/g, ' ').slice(0, 60) : ''}`,
+    };
+  } catch (error) {
+    if (error && error.code === 'CANCELLED') throw error;
+    return { ok: false, note: error && error.code ? error.code : String(error).slice(0, 60) };
+  }
 }
 
 export default hg => {
@@ -412,16 +448,33 @@ export default hg => {
           };
         }
 
-        return {
-          streams: [
-            {
+        // 先用站点同源 Referer 探一次，再裸探一次：哪种能出清单就按哪种请求头交出去，
+        // 两种都不行也照样返回地址，同时把状态写进日志，方便用户从插件日志里看到原因。
+        const withSite = { Referer: REFERER, 'User-Agent': UA };
+        const first = await probeManifest(hg, episode.url, withSite, ctx);
+        let headers;
+        if (first.ok) {
+          headers = withSite;
+        } else {
+          const bare = await probeManifest(hg, episode.url, {}, ctx);
+          headers = bare.ok ? null : withSite;
+          if (!bare.ok) {
+            hg.log.warn('视频清单取不到', {
               url: episode.url,
-              kind: 'media',
-              format: 'hls',
-              label: episode.label,
-            },
-          ],
+              withReferer: first.note,
+              bare: bare.note,
+            });
+          }
+        }
+
+        const stream = {
+          url: episode.url,
+          kind: 'media',
+          format: 'hls',
+          label: episode.label,
         };
+        if (headers) stream.headers = headers;
+        return { streams: [stream] };
       },
     },
   };
