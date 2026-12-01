@@ -197,6 +197,13 @@
       "version": "1.0.1",
       "description": "ikun资源站（ikunzy.com）采集接口单文件数据源：ikunzyapi.com 与 www 备用域名同一份接口，ac=detail 一次带全量字段与 vod_play_url 直连 m3u8，6.7 万条片库、3395 页可翻；分类树照接口返回的 class 建父子两级，父栏目（电影/连续剧/综艺/动漫）本身一条不挂，列表按子栏目顺序接续翻页直到走完；接口里有几个空壳栏目（内地明星/港台明星）先探一页，空的不展示；首页给今日更新与五个大栏目；只藏体育（40 连同 11 个子栏目），其余栏目含站点自己的成人栏目照原样给出，故声明 mature；分片是标准 MPEG-TS（明文、video/mp2t），清单与分片分属两个 CDN 域名",
       "url": "../plugins/ikunzy.source.js"
+    },
+    {
+      "id": "dyttzy.source",
+      "name": "电影天堂资源",
+      "version": "1.0.0",
+      "description": "电影天堂资源（dyttzy.tv）采集接口单文件数据源：caiji.dyttzyapi.com 与 api.dyttcj.com 同一份接口，ac=detail 一次带全量字段与 vod_play_url，8.5 万条片库、4269 页可翻；分类树照接口返回的 class 建父子两级，父栏目自身不挂条目，列表按子栏目顺序接续翻页直到走完；每条作品带两组地址——dyttm3u8 是直连清单（优先，排第一）、dytt 是站点分享页，只有分享页的条目改走 external 交给系统浏览器；首页给今日更新与五个大栏目；全站栏目原样给出（含伦理片），故声明 mature；CDN 家族对非 CN 出口返回 403 region denied，插件不做地域探测，直接交地址给宿主",
+      "url": "../plugins/dyttzy.source.js"
     }
   ]
 }
