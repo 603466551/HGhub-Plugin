@@ -1,7 +1,7 @@
 export const meta = {
   id: 'dyttzy.source',
   name: '电影天堂资源',
-  version: '1.0.1',
+  version: '1.0.2',
   mature: true,
   protocol: 1,
   kind: 'source',
@@ -168,29 +168,39 @@ function parsePlaylists(row) {
   return playlists;
 }
 
-// 探测清单能不能取到：返回 { ok, note }。只用来诊断和挑请求头，绝不拿它拦播放——
-// 本机探不通不等于客户端播不了，宿主的播放器自带重试与 refresh。
-async function probeManifest(hg, url, headers, ctx) {
+// 探测清单能不能取到：返回 { ok, url, note }。只用来诊断与找真正的清单地址，
+// 除了「明确 403/404」不拿它拦播放——本机探不通不等于客户端播不了。
+// 站点的 dytt 组是 /share/<hash>，播放器配置里标成 ps=0（直接播放），也就是它很可能是
+// 302 到真正的清单；那就顺着跳转把最终清单地址捞出来，比照抄导出里那条推导出来的路径更可靠。
+async function probeManifest(hg, url, ctx, maxBytes) {
   try {
     const res = await hg.http.fetch({
       url,
       responseType: 'text',
-      headers,
-      timeoutMs: 7000,
+      headers: { Referer: REFERER, 'User-Agent': UA },
+      timeoutMs: 8000,
       retry: 0,
-      maxBytes: 256 * 1024,
+      maxBytes: maxBytes || 256 * 1024,
       signal: ctx.signal,
     });
     const body = norm(res.data);
-    if (res.ok && body.trimStart().startsWith('#EXTM3U')) return { ok: true, note: `HTTP ${res.status} 清单正常` };
+    const finalUrl = norm(res.url) || url;
+    const isManifest = body.trimStart().startsWith('#EXTM3U');
+    if (res.ok && isManifest) {
+      return { ok: true, url: /\.m3u8/i.test(finalUrl) ? finalUrl : url, note: `HTTP ${res.status} 直出清单`, status: res.status };
+    }
+    if (res.ok && /\.m3u8/i.test(finalUrl)) {
+      return { ok: true, url: finalUrl, note: `HTTP ${res.status} 跳到清单`, status: res.status };
+    }
     const region = /region has been denied/i.test(body);
     return {
       ok: false,
-      note: `HTTP ${res.status}${region ? ' 地域封锁(region denied)' : body ? ' ' + body.replace(/\s+/g, ' ').slice(0, 60) : ''}`,
+      status: res.status,
+      note: `HTTP ${res.status}${region ? ' 地域封锁(region denied)' : body ? ' ' + body.replace(/\s+/g, ' ').slice(0, 48) : ''}`,
     };
   } catch (error) {
     if (error && error.code === 'CANCELLED') throw error;
-    return { ok: false, note: error && error.code ? error.code : String(error).slice(0, 60) };
+    return { ok: false, status: 0, note: error && error.code ? error.code : String(error).slice(0, 48) };
   }
 }
 
@@ -448,32 +458,49 @@ export default hg => {
           };
         }
 
-        // 先用站点同源 Referer 探一次，再裸探一次：哪种能出清单就按哪种请求头交出去，
-        // 两种都不行也照样返回地址，同时把状态写进日志，方便用户从插件日志里看到原因。
-        const withSite = { Referer: REFERER, 'User-Agent': UA };
-        const first = await probeManifest(hg, episode.url, withSite, ctx);
-        let headers;
-        if (first.ok) {
-          headers = withSite;
+        // 这个站的导出一共两组：dyttm3u8 是推导出来的清单路径，dytt 是 /share/<hash>。
+        // 先探推导路径，不通再探分享页（它常常 302 到真正的清单），谁能出清单用谁。
+        const direct = await probeManifest(hg, episode.url, ctx);
+        let target = null;
+        let via = 'direct';
+        if (direct.ok) {
+          target = direct.url;
         } else {
-          const bare = await probeManifest(hg, episode.url, {}, ctx);
-          headers = bare.ok ? null : withSite;
-          if (!bare.ok) {
+          const shareIdx = playlists.findIndex(p => p.id !== playlist.id && /\/share\//.test(p.episodes[pos] && p.episodes[pos].url));
+          const shareUrl = shareIdx >= 0 && playlists[shareIdx].episodes[pos] ? playlists[shareIdx].episodes[pos].url : '';
+          const shared = shareUrl ? await probeManifest(hg, shareUrl, ctx, 512 * 1024) : null;
+          if (shared && shared.ok) {
+            target = shared.url;
+            via = 'share';
+          } else {
+            // 两条都不通才把原因抛出去，让宿主直接把话说明白；超时一类的不拦播放。
             hg.log.warn('视频清单取不到', {
-              url: episode.url,
-              withReferer: first.note,
-              bare: bare.note,
+              direct: episode.url,
+              directNote: direct.note,
+              share: shareUrl,
+              shareNote: shared ? shared.note : '无分享页',
+              via,
             });
+            const hard = [direct, shared].filter(x => x && (x.status === 403 || x.status === 404));
+            if (hard.length === 2) {
+              const region = /region denied/.test(direct.note) || (shared && /region denied/.test(shared.note));
+              throw new hg.PluginError(
+                'UPSTREAM_ERROR',
+                region
+                  ? '视频域名返回 403 地域封锁（The region has been denied），当前网络取不到这个站的播放地址'
+                  : `视频清单取不到：直连 ${direct.note}；分享页 ${shared ? shared.note : '无'}`,
+              );
+            }
           }
         }
 
         const stream = {
-          url: episode.url,
+          url: target || episode.url,
           kind: 'media',
           format: 'hls',
           label: episode.label,
+          headers: { Referer: REFERER, 'User-Agent': UA },
         };
-        if (headers) stream.headers = headers;
         return { streams: [stream] };
       },
     },

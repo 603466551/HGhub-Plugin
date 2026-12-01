@@ -201,8 +201,8 @@
     {
       "id": "dyttzy.source",
       "name": "电影天堂资源",
-      "version": "1.0.1",
-      "description": "电影天堂资源（dyttzy.tv）采集接口单文件数据源：caiji.dyttzyapi.com 与 api.dyttcj.com 同一份接口，ac=detail 一次带全量字段与 vod_play_url，8.5 万条片库、4269 页可翻；分类树照 class 建父子两级，父栏目自身不挂条目，列表按子栏目顺序接续翻页；每条作品两组地址——dyttm3u8 直连清单优先，dytt 分享页在无直连时改走 external 交给浏览器；首页给今日更新与五个大栏目；媒体请求带站点同源 Referer 与浏览器 UA（分流域名对裸请求敏感），解析前先探一次清单、两种请求头都不通时把状态写进插件日志便于定位；全站栏目原样给出（含伦理片），故声明 mature",
+      "version": "1.0.2",
+      "description": "电影天堂资源（dyttzy.tv）采集接口单文件数据源：caiji.dyttzyapi.com 与 api.dyttcj.com 同一份接口，ac=detail 一次带全量字段与 vod_play_url，8.5 万条片库、4269 页可翻；分类树照 class 建父子两级，父栏目自身不挂条目，列表按子栏目顺序接续翻页；每条作品两组地址——dyttm3u8 直连清单优先，dytt 的 /share/<hash> 是直接播放型、常常 302 到真清单，直连探不通就顺着分享页跳转取最终清单；两条都明确 403/404 时抛出可读原因（含地域封锁识别）而不是静默交给播放器；媒体请求带站点同源 Referer 与浏览器 UA；全站栏目原样给出（含伦理片），故声明 mature",
       "url": "../plugins/dyttzy.source.js"
     }
   ]
