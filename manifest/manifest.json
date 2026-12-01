@@ -176,6 +176,13 @@
       "version": "1.0.1",
       "description": "免费动漫（mfdmgw.com）单文件数据源：苹果CMS + mxpro 模板，首页轮播与五个语言分区、热榜与追剧周表，全站列表走站内 ajax 接口分页（分类页本身不翻页），搜索改用 ajax 建议接口绕开图形验证码；详情含分集，播放页从 player_aaaa 取直连 m3u8，非凡与暴风两路来源同时存在时都会给出；封面取 data-original，站点 src 是同一张占位图",
       "url": "../plugins/mfdmgw.source.js"
+    },
+    {
+      "id": "zy155.source",
+      "name": "155资源站",
+      "version": "1.0.0",
+      "description": "155资源站（155zy2.com）单文件数据源：主站已关闭 /api.php 采集入口，改走配套采集接口 155api.com（含等价备用域名），ac=list 一次拿到 24 个栏目表与分页列表、ac=detail 带 vod_play_url 直连 m3u8；19 万条片库全站可翻页，关键词搜索与 h=24 今日更新可用；8 个数字子域互为镜像，取流探不通自动换线",
+      "url": "../plugins/zy155.source.js"
     }
   ]
 }
