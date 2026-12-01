@@ -1,6 +1,25 @@
 # HGhub-Plugin
 
-HGhub 插件集（HPP 1.0，单文件数据源）。
+> [!WARNING]
+> 免责声明：
+>
+>
+> - 严禁将本项目用于任何商业用途、盈利性使用、传播中国地区。
+> - 使用本项目即视为你已充分理解并同意本免责声明全部内容。
+
+
+# 赞助
+<table>
+  <tr>
+    <td width="80" align="center">
+      <a href="https://sub.bailiai.de/"><img src="https://tc.9990725.xyz/app/thumb.php?img=/i/2026/12/02/000905.png" width="163" alt="Hdraw"></a>
+    </td>
+    <td>
+      <a href="https://sub.bailiai.de/">Hdraw</a> 面向写真、人像、角色、情绪氛围与 NSFW 创作场景
+    </td>
+  </tr>
+</table>
+
 
 HGhub 客户端下载：<https://github.com/Minireel/HGhub/releases>
 
