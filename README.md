@@ -39,6 +39,7 @@ HGhub 客户端下载：<https://github.com/Minireel/HGhub/releases>
 | `mfdmgw.source` 免费动漫 | 首页 / 分类 / 搜索 / 详情 / 播放 | |
 | `zy155.source` 155资源站 | 首页 / 分类 / 搜索 / 详情 / 播放 | 成人内容，需在设置里开启 |
 | `iqiyizy.source` 爱奇艺资源站 | 首页 / 分类 / 搜索 / 详情 / 播放 | |
+| `ikunzy.source` ikun资源站 | 首页 / 分类 / 搜索 / 详情 / 播放 | |
 
 ```
 manifest/manifest.json      插件列表，订阅入口
@@ -69,6 +70,7 @@ plugins/duanju55.source.js 单文件插件
 plugins/mfdmgw.source.js 单文件插件
 plugins/zy155.source.js 单文件插件
 plugins/iqiyizy.source.js 单文件插件
+plugins/ikunzy.source.js 单文件插件
 ```
 
 ## 订阅
