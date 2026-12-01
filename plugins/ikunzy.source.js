@@ -1,7 +1,8 @@
 export const meta = {
   id: 'ikunzy.source',
   name: 'ikun资源站',
-  version: '1.0.0',
+  version: '1.0.1',
+  mature: true,
   protocol: 1,
   kind: 'source',
   description:
@@ -15,10 +16,10 @@ const APIS = [
   'https://www.ikunzyapi.com/api.php/provide/vod/',
 ];
 
-// 不做的栏目：站点的两个成人栏目（伦理片 5、里番动漫 56）混在同一个库里，插件只声明
-// 常规内容；体育（40）连同它下面足球/德甲/NBA 等十一个子栏目一并不要。这些子树连同
-// 它们的条目会在全站列表、搜索与首页里过滤，分类树里也不出现。
-const HIDDEN_TYPES = new Set(['5', '56', '40']);
+// 只藏体育：体育（40）连同它下面足球/德甲/意甲/英超/西甲/法甲/NBA/CBA/LPL/WCBA/篮球
+// 十一个子栏目。这些子树连同它们的条目会在全站列表、搜索与首页里过滤，分类树里也不出现。
+// 其余栏目（含站点自己的成人栏目）照原样给出，所以 meta.mature 为 true。
+const HIDDEN_TYPES = new Set(['40']);
 
 // 首页每屏取一个体量够大的叶子栏目，栏目名读接口的 class 表，不在源码里写死。
 const HOME_TYPES = ['11', '23', '45', '31', '37'];

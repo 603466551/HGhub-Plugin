@@ -1,7 +1,8 @@
 export const meta = {
   id: 'iqiyizy.source',
   name: '爱奇艺资源站',
-  version: '1.0.1',
+  version: '1.0.2',
+  mature: true,
   protocol: 1,
   kind: 'source',
   description:
@@ -15,10 +16,9 @@ const APIS = [
   'https://iqiyizy.com/api.php/provide/vod/',
 ];
 
-// 不做的栏目：站点把两个成人栏目（编号 6、39）和正片混在同一个库里，插件只声明
-// 常规内容；体育（编号 41）连同它唯一的子栏目足球（42）也不要。这些子树连同它们的
-// 条目在全站列表、搜索与首页里一起过滤掉，分类树里也不出现。
-const HIDDEN_TYPES = new Set(['6', '39', '41', '42']);
+// 只藏体育：体育（41）和它唯一的子栏目足球（42）。这两棵子树连同它们的条目
+// 在全站列表、搜索与首页里一起过滤，分类树里也不出现。其余栏目照站点原样给出。
+const HIDDEN_TYPES = new Set(['41', '42']);
 
 // 首页每屏取一个体量够大的叶子栏目，栏目名一律读接口的 class 表，不在源码里写死。
 const HOME_TYPES = ['15', '38', '34', '2', '43'];
