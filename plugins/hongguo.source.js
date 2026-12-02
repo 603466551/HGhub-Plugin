@@ -1,7 +1,7 @@
 export const meta = {
   id: 'hongguo.source',
   name: '红果短剧',
-  version: '1.0.3',
+  version: '1.0.4',
   updateUrl: 'https://raw.githubusercontent.com/603466551/HGhub-Plugin/main/plugins/hongguo.source.js',
   protocol: 1,
   kind: 'source',
@@ -276,20 +276,36 @@ export default function (hg) {
         if (episode.locked) fail('CONTENT_LOCKED', '官网未开放这一集的公开播放');
         let url = '';
         let playerInfo = null;
+        const diagnostics = [];
         try {
           const official = await getOfficialEpisodeUrl(sid, episode, ctx);
           if (official) { url = official.url; playerInfo = official.info; }
-        } catch (_) {}
+          else diagnostics.push('官网播放页已返回，但未找到受支持的公开视频地址（可能字段变化或 CDN 域名变化）');
+        } catch (error) {
+          diagnostics.push('官网播放页请求/解析失败：' + String(error && error.message || error).slice(0, 180));
+        }
         if (!url) {
-          const response = await postJson('/api/video/protected/fallback-play-info', { item_id: vid }, ctx);
-          if (response.ok && response.data && typeof response.data === 'object') {
-            const status = response.data.base_resp && response.data.base_resp.StatusCode != null
-              ? Number(response.data.base_resp.StatusCode)
-              : response.data.code == null ? 0 : Number(response.data.code);
-            if (status === 0) url = extractFallbackUrl(response.data);
+          try {
+            const response = await postJson('/api/video/protected/fallback-play-info', { item_id: vid }, ctx);
+            if (!response || !response.ok) {
+              diagnostics.push('备用取流接口 HTTP ' + String(response && response.status || '无响应'));
+            } else if (!response.data || typeof response.data !== 'object') {
+              diagnostics.push('备用取流接口返回非 JSON 对象');
+            } else {
+              const status = response.data.base_resp && response.data.base_resp.StatusCode != null
+                ? Number(response.data.base_resp.StatusCode)
+                : response.data.code == null ? 0 : Number(response.data.code);
+              if (status !== 0) diagnostics.push('备用接口业务码 ' + String(status) + '：' + String(response.data.message || response.data.msg || response.data.base_resp && response.data.base_resp.StatusMessage || '无说明').slice(0, 120));
+              else {
+                url = extractFallbackUrl(response.data);
+                if (!url) diagnostics.push('备用接口业务成功，但响应中没有可识别的公开视频 URL；顶层字段：' + Object.keys(response.data).slice(0, 16).join(','));
+              }
+            }
+          } catch (error) {
+            diagnostics.push('备用取流接口请求失败：' + String(error && error.message || error).slice(0, 180));
           }
         }
-        if (!url) fail('CONTENT_LOCKED', '官网没有为这一集返回可用的公开 MP4 地址；可能是未开放集数或官网播放接口暂不可用');
+        if (!url) fail('CONTENT_LOCKED', '红果取流失败（' + diagnostics.join('；') + '）。请把这条完整错误日志发给我。');
 
         const streams = [{ url, kind: 'media', format: 'progressive', label: '官网公开 MP4', headers: { 'User-Agent': UA, Referer: SITE + '/' } }];
         const out = { streams }, expires = Number(playerInfo && (playerInfo.url_expire || playerInfo.expire_time) || 0);
