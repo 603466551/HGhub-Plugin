@@ -40,6 +40,7 @@ HGhub 客户端下载：<https://github.com/Minireel/HGhub/releases>
 | `zy155.source` 155资源站 | 首页 / 分类 / 搜索 / 详情 / 播放 | 成人内容，需在设置里开启 |
 | `iqiyizy.source` 爱奇艺资源站 | 首页 / 分类 / 搜索 / 详情 / 播放 | 成人内容，需在设置里开启 |
 | `ikunzy.source` ikun资源站 | 首页 / 分类 / 搜索 / 详情 / 播放 | 成人内容，需在设置里开启 |
+| `maoyan.source` 猫眼资源站 | 首页 / 分类 / 搜索 / 详情 / 播放 | 成人内容，需在设置里开启 |
 
 ```
 manifest/manifest.json      插件列表，订阅入口
@@ -71,6 +72,7 @@ plugins/mfdmgw.source.js 单文件插件
 plugins/zy155.source.js 单文件插件
 plugins/iqiyizy.source.js 单文件插件
 plugins/ikunzy.source.js 单文件插件
+plugins/maoyan.source.js 单文件插件
 ```
 
 ## 订阅
@@ -92,6 +94,6 @@ https://raw.githubusercontent.com/poisonhs/HGhub-Plugin/main/manifest/manifest.j
 ## 说明
 
 - 不需要账号，不读写片库以外的数据，插件只在被调用时运行。
-- `tangxin.vlog`、`av321.source`、`av591.source`、`cg91.source`、`hanime16.source`、`heiliao.source`、`hl365.source`、`lovebox.source`、`hlws.source`、`huangguo.source`、`chengguo.source`、`zy155.source`、`iqiyizy.source` 与 `ikunzy.source` 声明了 `meta.mature`，宿主默认隐藏，需在设置里允许成人内容后才会出现。
+- `tangxin.vlog`、`av321.source`、`av591.source`、`cg91.source`、`hanime16.source`、`heiliao.source`、`hl365.source`、`lovebox.source`、`hlws.source`、`huangguo.source`、`chengguo.source`、`zy155.source`、`iqiyizy.source`、`ikunzy.source` 与 `maoyan.source` 声明了 `meta.mature`，宿主默认隐藏，需在设置里允许成人内容后才会出现。
 - 数据与播放地址来自上游采集接口，站点换域名或改接口会导致插件失效；换地址时改 `plugins/bfzy.source.js` 顶部的 `API` 常量。
 - 流地址有时效，播放中途失效时宿主会带 `reason: "refresh"` 重新调用插件解析。
