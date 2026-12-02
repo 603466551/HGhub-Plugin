@@ -1,7 +1,7 @@
 export const meta = {
   id: 'lz.source',
   name: '量子资源网',
-  version: '1.0.0',
+  version: '1.0.1',
   mature: true,
   protocol: 1,
   kind: 'source',
@@ -16,9 +16,11 @@ const APIS = [
   'https://cj.lziapi.com/api.php/provide/vod/',
 ];
 
-// 站点没有需要藏的栏目，全站原样给出（含伦理片），所以 meta.mature 为 true。
-// 以后要藏某个栏目，把编号加进来即可，条目会同时在全站列表与搜索里被过滤。
-const HIDDEN_TYPES = new Set([]);
+// 只藏体育：体育（36）连同足球（37）、篮球（38）、网球（39）、斯诺克（40）。
+// 注意 ac=list 的返回里没有 type_id_1（父栏目编号），列表模式下没法靠父编号过滤，
+// 所以子栏目的编号必须逐个列在这里，否则条目会从全站列表和搜索里漏出来。
+// 其余栏目（含伦理片）照站点原样给出，因此 meta.mature 为 true。
+const HIDDEN_TYPES = new Set(['36', '37', '38', '39', '40']);
 
 // 首页每屏取一个体量够大的叶子栏目，栏目名读接口的 class 表，不在源码里写死。
 const HOME_TYPES = ['46', '35', '11', '13', '30'];
@@ -384,6 +386,9 @@ export default hg => {
         const id = String(params.id || params.mediaId || '').trim();
         if (!/^\d+$/.test(id)) throw new hg.PluginError('INVALID_ARGUMENT', '作品 ID 不合法');
         const row = await detailRow(id, ctx);
+        if (hidden.has(String(row.type_id)) || hidden.has(String(row.type_id_1))) {
+          throw new hg.PluginError('NOT_FOUND', '这个栏目不提供');
+        }
         const detail = toItem(row);
         const playlists = parsePlaylists(row);
         if (!playlists.length) throw new hg.PluginError('CONTENT_LOCKED', '该作品暂无可用播放地址');
@@ -409,6 +414,9 @@ export default hg => {
         const id = String(params.mediaId || params.id || '').trim();
         if (!/^\d+$/.test(id)) throw new hg.PluginError('INVALID_ARGUMENT', '作品 ID 不合法');
         const row = await detailRow(id, ctx);
+        if (hidden.has(String(row.type_id)) || hidden.has(String(row.type_id_1))) {
+          throw new hg.PluginError('NOT_FOUND', '这个栏目不提供');
+        }
         const playlists = parsePlaylists(row);
         if (!playlists.length) throw new hg.PluginError('CONTENT_LOCKED', '该作品暂无可用播放地址');
         const playlist = playlists.find(p => p.id === params.playlistId) || playlists[0];
