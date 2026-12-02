@@ -1,7 +1,7 @@
 export const meta = {
   id: 'hongguo.source',
   name: '红果短剧',
-  version: '1.0.0',
+  version: '1.0.1',
   updateUrl: 'https://raw.githubusercontent.com/603466551/HGhub-Plugin/main/plugins/hongguo.source.js',
   protocol: 1,
   kind: 'source',
@@ -80,7 +80,7 @@ export default function (hg) {
     const id = String(raw.series_id || raw.id || raw.video_id || '').trim();
     const title = cleanText(raw.series_name || raw.series_title || raw.title || raw.name || '');
     if (!/^\d{6,}$/.test(id) || !title) return null;
-    const item = { id, title, type: 'short', entryEpisodeId: '1' };
+    const item = { id, title, type: 'short' };
     const cover = safeHttps(raw.series_cover || raw.cover || raw.cover_url || ''); if (cover) item.cover = cover;
     const intro = cleanText(raw.series_intro || raw.description || raw.intro || ''); if (intro) item.description = intro.slice(0, 3000);
     const count = Number(raw.episode_cnt || raw.episode_count || raw.episodeVids && raw.episodeVids.length || 0);
@@ -88,7 +88,6 @@ export default function (hg) {
     const tags = Array.isArray(raw.tags) ? raw.tags : Array.isArray(raw.category_list) ? raw.category_list : [];
     const labels = tags.map(x => typeof x === 'string' ? x : x && (x.name || x.title || x.tag_name)).filter(Boolean).map(String).slice(0, 12);
     if (labels.length) item.tags = labels;
-    item.entryEpisodeId = '1';
     return item;
   }
   function mapRows(rows) {
@@ -115,7 +114,7 @@ export default function (hg) {
       const title = decodeHtml(heading[2].replace(/<[^>]*>/g, ' ')).trim();
       const coverMatch = article.match(/<img\b[^>]*\bsrc=(?:"([^"]*)"|'([^']*)')/i);
       const cover = safeHttps(coverMatch ? (coverMatch[1] || coverMatch[2]) : '');
-      const item = { id: heading[1], title, type: 'short', entryEpisodeId: '1' }; if (cover) item.cover = cover;
+      const item = { id: heading[1], title, type: 'short' }; if (cover) item.cover = cover;
       const heatMatch = article.match(/[\d,.]+\s*[万亿]?\s*(?:热度|热搜)/); if (heatMatch) item.description = heatMatch[0];
       if (!seen[item.id]) { seen[item.id] = true; out.push(item); }
     }
@@ -169,7 +168,7 @@ export default function (hg) {
     });
     if (!item) fail('UPSTREAM_CHANGED', '红果详情字段已变化');
     const vids = Array.isArray(raw.vid_list) ? raw.vid_list.map(String) : [];
-    if (!vids.length || vids.some(v => !/^\d{1,30}$/.test(v)) || new Set(vids).size !== vids.length) fail('UPSTREAM_CHANGED', '红果分集列表无效');
+    if (!vids.length || vids.some(v => !/^(?:\d{1,30}|v1_[A-Za-z0-9_-]{8,120})$/.test(v)) || new Set(vids).size !== vids.length) fail('UPSTREAM_CHANGED', '红果分集列表无效');
     const accessibleRaw = raw.accessible_episode_cnt, accessible = accessibleRaw != null && /^\d+$/.test(String(accessibleRaw)) ? Math.min(Number(accessibleRaw), vids.length) : null;
     const episodes = vids.map((vid, i) => {
       const ep = { id: vid, index: i + 1, episodeNumber: i + 1, label: '第' + (i + 1) + '集' };
@@ -225,7 +224,7 @@ export default function (hg) {
       },
       async resolvePlayback(params, ctx) {
         const sid = String(params && params.mediaId || '').trim(), vid = String(params && params.episodeId || '').trim();
-        if (!/^\d{6,30}$/.test(sid) || !/^\d{1,30}$/.test(vid)) fail('INVALID_ARGUMENT', '红果作品或分集 ID 无效');
+        if (!/^\d{6,30}$/.test(sid) || !/^(?:\d{1,30}|v1_[A-Za-z0-9_-]{8,120})$/.test(vid)) fail('INVALID_ARGUMENT', '红果作品或分集 ID 无效');
         const detail = await loadDetail(sid, ctx), episode = detail.playlists[0].episodes.find(x => x.id === vid);
         if (!episode) fail('NOT_FOUND', '这集不属于当前作品');
         if (episode.locked) fail('CONTENT_LOCKED', '官网未开放这一集的公开播放');
@@ -246,7 +245,7 @@ export default function (hg) {
           if (u.hostname.toLowerCase().replace(/^www\./, '') !== 'hongguoduanju.com') return null;
           const sid = u.searchParams.get('series_id') || (u.pathname.match(/^\/player\/(\d+)/) || [])[1];
           if (!/^\d{6,30}$/.test(String(sid || ''))) return null;
-          const m = u.pathname.match(/^\/player\/\d+\/(\d+)/);
+          const m = u.pathname.match(/^\/player\/\d+\/([A-Za-z0-9_-]+)/);
           return m ? { mediaId: String(sid), episodeId: m[1] } : { mediaId: String(sid) };
         } catch (_) { return null; }
       },
