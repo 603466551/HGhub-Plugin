@@ -1,7 +1,7 @@
 export const meta = {
   id: 'hongguo.source',
   name: '红果短剧',
-  version: '1.0.2',
+  version: '1.0.3',
   updateUrl: 'https://raw.githubusercontent.com/603466551/HGhub-Plugin/main/plugins/hongguo.source.js',
   protocol: 1,
   kind: 'source',
@@ -192,7 +192,7 @@ export default function (hg) {
         if (url) return { info, url };
       }
       const direct = value.main_url || value.mainUrl || value.video_url || value.play_url;
-      if (typeof direct === 'string' && /^https?:\\/\\//i.test(direct)) return { info: value, url: direct };
+      if (typeof direct === 'string' && (direct.startsWith('https://') || direct.startsWith('http://'))) return { info: value, url: direct };
       for (const child of Object.values(value)) if (child && typeof child === 'object') stack.push(child);
     }
     return null;
@@ -206,10 +206,7 @@ export default function (hg) {
     const found = router && findVideoPlayerInfo(router);
     let candidate = found && found.url || '';
     if (!candidate) {
-      const patterns = [
-        /["']main_url["']\\s*:\\s*["']((?:https?:)?\\/\\/[^"']+)["']/i,
-        /<video\\b[^>]*\\bsrc=["']([^"']+)["']/i
-      ];
+      const patterns = [/<video[^>]*src=["']([^"']+)["']/i];
       for (const pattern of patterns) { const match = html.match(pattern); if (match) { candidate = match[1]; break; } }
     }
     const url = isAllowedMediaUrl(candidate);
@@ -223,7 +220,7 @@ export default function (hg) {
       seen.add(value);
       for (const key of ['main_url', 'mainUrl', 'video_url', 'videoUrl', 'play_url', 'playUrl', 'url']) {
         const candidate = value[key];
-        if (typeof candidate === 'string' && /^https?:\\/\\//i.test(candidate) && isAllowedMediaUrl(candidate)) return candidate;
+        if (typeof candidate === 'string' && (candidate.startsWith('https://') || candidate.startsWith('http://')) && isAllowedMediaUrl(candidate)) return candidate;
       }
       for (const child of Object.values(value)) if (child && typeof child === 'object') stack.push(child);
     }
