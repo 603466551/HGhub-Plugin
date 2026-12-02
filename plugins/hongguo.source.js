@@ -1,7 +1,7 @@
 export const meta = {
   id: 'hongguo.source',
   name: '红果短剧',
-  version: '1.0.4',
+  version: '1.0.5',
   updateUrl: 'https://raw.githubusercontent.com/603466551/HGhub-Plugin/main/plugins/hongguo.source.js',
   protocol: 1,
   kind: 'source',
@@ -227,13 +227,16 @@ export default function (hg) {
     return '';
   }
   function isAllowedMediaUrl(value) {
-    const raw = safeHttps(value); if (!raw) return '';
-    try {
-      const u = new URL(raw), host = u.hostname.toLowerCase();
-      if (host === 'hongguoduanju.com') return u.pathname.indexOf('/video/public/') === 0 ? u.href : '';
-      if (/(^|\.)(qznovelvod|fqnovelvod|douyinvod)\.com$/.test(host)) return u.href;
-    } catch (_) {}
-    return '';
+    // 播放接口的 main_url 是官网服务端下发的真实 CDN 地址；
+    // CDN 域名可能变化，不能再按旧的 MP4 域名白名单过滤。
+    // 只接受 HTTPS，拒绝账号密码形式的 URL。
+    return safeHttps(value);
+  }
+  function streamFormat(url) {
+    const value = String(url || '');
+    if (/\.m3u8(?:$|[?#])/i.test(value) || /(?:format|type)=m3u8(?:&|$)/i.test(value)) return 'hls';
+    if (/\.mpd(?:$|[?#])/i.test(value)) return 'dash';
+    return 'progressive';
   }
   return {
     home: {
@@ -307,9 +310,12 @@ export default function (hg) {
         }
         if (!url) fail('CONTENT_LOCKED', '红果取流失败（' + diagnostics.join('；') + '）。请把这条完整错误日志发给我。');
 
-        const streams = [{ url, kind: 'media', format: 'progressive', label: '官网公开 MP4', headers: { 'User-Agent': UA, Referer: SITE + '/' } }];
-        const out = { streams }, expires = Number(playerInfo && (playerInfo.url_expire || playerInfo.expire_time) || 0);
-        if (Number.isFinite(expires) && expires > 0) out.expiresAt = expires * 1000;
+        const format = streamFormat(url);
+        if (format === 'dash') fail('UNSUPPORTED_FORMAT', '红果返回 DASH 流，当前 HGhub 源仅配置了 HLS/直连播放');
+        const streams = [{ url, kind: 'media', format, label: format === 'hls' ? '官网 HLS 流' : '官网视频流', headers: { 'User-Agent': UA, Referer: SITE + '/' } }];
+        const out = { streams };
+        const expires = Number(playerInfo && (playerInfo.url_expire || playerInfo.ur_expire || playerInfo.expire_time || playerInfo.expireTime) || 0);
+        if (Number.isFinite(expires) && expires > 0) out.expiresAt = expires > 1e12 ? expires : expires * 1000;
         return out;
       },
       matchUrl(params) {
