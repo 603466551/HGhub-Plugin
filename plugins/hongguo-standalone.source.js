@@ -1,7 +1,7 @@
 export const meta = {
   id: 'hongguo.source',
   name: '红果短剧',
-  version: '1.1.4',
+  version: '1.1.5',
   protocol: 1,
   kind: 'source',
   description: '红果短剧官网内容源：真人剧、漫剧、AI剧、热播榜、搜索、详情、分集与官网公开播放地址。',
@@ -51,7 +51,11 @@ export default function (hg) {
   }
   function headers() { return { 'User-Agent': UA, Accept: 'text/html,application/xhtml+xml,application/json, text/plain, */*', 'Accept-Language': 'zh-CN,zh;q=0.9', Referer: SITE + '/' }; }
   async function getText(path, ctx) {
-    const res = await hg.http.fetch({ url: SITE + path, method: 'GET', headers: headers(), responseType: 'text', timeoutMs: 12000, retry: 1, signal: ctx && ctx.signal });
+    // 与 HGhub 官方示例及已验证可运行的社区插件保持相同调用形态。
+    // 不传 responseType/timeout/retry 等可选项，避免旧版宿主适配层处理可选参数时异常。
+    const request = { url: SITE + path, headers: headers() };
+    if (ctx && ctx.signal) request.signal = ctx.signal;
+    const res = await hg.http.fetch(request);
     if (!res.ok) fail(res.status === 404 ? 'NOT_FOUND' : 'UPSTREAM_ERROR', '红果页面请求失败（HTTP ' + res.status + '）');
     if (typeof res.data !== 'string' || !res.data) fail('UPSTREAM_CHANGED', '红果页面没有返回 HTML');
     return res.data;
