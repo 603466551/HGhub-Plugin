@@ -208,7 +208,7 @@
     {
       "id": "hongguo.source",
       "name": "红果短剧",
-      "version": "1.0.9",
+      "version": "1.1.0",
       "description": "红果官网：真人剧、漫剧、AI剧、热播榜、搜索、详情、分集与公开 CDN 视频流播放",
       "url": "../plugins/hongguo.source.js"
     }
