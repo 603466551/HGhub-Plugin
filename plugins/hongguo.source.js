@@ -1,7 +1,7 @@
 export const meta = {
   id: 'hongguo.source',
   name: '红果短剧',
-  version: '1.0.7',
+  version: '1.0.8',
   updateUrl: 'https://raw.githubusercontent.com/603466551/HGhub-Plugin/main/plugins/hongguo.source.js',
   protocol: 1,
   kind: 'source',
@@ -39,8 +39,17 @@ export default function (hg) {
   }
   function cleanUrl(value) { return String(value || '').replace(/\u002F/gi, '/').replace(/\\//g, '/').replace(/\u0026/gi, '&').replace(/&amp;/g, '&'); }
   function safeHttps(value) {
-    try { const u = new URL(cleanUrl(value)); return u.protocol === 'https:' && !u.username && !u.password ? u.href : ''; }
-    catch (_) { return ''; }
+    const raw = cleanUrl(value).trim().replace(/[\u0000-\u0020]+/g, '');
+    if (!/^https:\/\//i.test(raw)) return '';
+    try {
+      const u = new URL(raw);
+      if (u.protocol !== 'https:' || !u.hostname || u.username || u.password) return '';
+      return u.href;
+    } catch (_) {
+      // 保留官网下发的签名 CDN URL，避免解析器因非标准参数格式误丢弃。
+      const m = raw.match(/^(https:\/\/[A-Za-z0-9.-]+(?::[0-9]{1,5})?\/[^\s"'<>]*)/i);
+      return m ? m[1].replace(/[),;]+$/, '') : '';
+    }
   }
   function headers() { return { 'User-Agent': UA, Accept: 'text/html,application/xhtml+xml,application/json, text/plain, */*', 'Accept-Language': 'zh-CN,zh;q=0.9', Referer: SITE + '/' }; }
   async function getText(path, ctx) {
@@ -216,13 +225,20 @@ export default function (hg) {
     if (value == null) return '';
     let raw = String(value).trim();
     if (!raw) return '';
-    raw = raw.replace(/^["']|["']$/g, '').split('\\/').join('/').split('\\u002f').join('/').replace(/&amp;/g, '&');
+    raw = raw.replace(/^["']|["']$/g, '')
+      .split('\\/').join('/')
+      .split('\\u002f').join('/')
+      .split('\\u002F').join('/')
+      .replace(/&amp;/g, '&')
+      .replace(/\\u0026/gi, '&');
     if (raw.startsWith('//')) raw = 'https:' + raw;
-    if (/^https?%3a%2f%2f/i.test(raw)) {
+    if (/^https%3a%2f%2f/i.test(raw)) {
       try { raw = decodeURIComponent(raw); } catch (_) {}
     }
-    if (/^https?:\/\//i.test(raw)) return isAllowedMediaUrl(raw);
-    // 有些版本把播放信息作为 JSON 字符串放进 main_url。
+    // main_url 是带签名参数的 CDN 直链，允许从字段文本中提取完整 HTTPS URL。
+    const match = raw.match(/https:\/\/[^\s"'<>{}]+/i);
+    if (match) raw = match[0].replace(/[),;]+$/, '');
+    if (/^https:\/\//i.test(raw)) return isAllowedMediaUrl(raw);
     if ((raw[0] === '{' || raw[0] === '[') && raw.length < 20000) {
       try { return extractFallbackUrl(JSON.parse(raw)); } catch (_) {}
     }
