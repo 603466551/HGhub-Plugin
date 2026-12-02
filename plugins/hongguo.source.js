@@ -1,7 +1,7 @@
 export const meta = {
   id: 'hongguo.source',
   name: '红果短剧',
-  version: '1.0.5',
+  version: '1.0.6',
   updateUrl: 'https://raw.githubusercontent.com/603466551/HGhub-Plugin/main/plugins/hongguo.source.js',
   protocol: 1,
   kind: 'source',
@@ -212,15 +212,45 @@ export default function (hg) {
     const url = isAllowedMediaUrl(candidate);
     return url ? { url, info: found && found.info || {} } : null;
   }
+  function normalizeMediaCandidate(value) {
+    if (value == null) return '';
+    let raw = String(value).trim();
+    if (!raw) return '';
+    raw = raw.replace(/^["']|["']$/g, '').replace(/\\\\\//g, '/').replace(/\\u002[fF]/g, '/').replace(/&amp;/g, '&');
+    if (raw.startsWith('//')) raw = 'https:' + raw;
+    if (/^https?%3a%2f%2f/i.test(raw)) {
+      try { raw = decodeURIComponent(raw); } catch (_) {}
+    }
+    if (/^https?:\/\//i.test(raw)) return isAllowedMediaUrl(raw);
+    // 有些版本把播放信息作为 JSON 字符串放进 main_url。
+    if ((raw[0] === '{' || raw[0] === '[') && raw.length < 20000) {
+      try { return extractFallbackUrl(JSON.parse(raw)); } catch (_) {}
+    }
+    return '';
+  }
   function extractFallbackUrl(payload) {
     const seen = new Set(), stack = [payload];
     while (stack.length) {
       const value = stack.pop();
+      if (typeof value === 'string') {
+        const direct = normalizeMediaCandidate(value);
+        if (direct) return direct;
+        const match = value.match(/https?:\\?\\?\/\\?\\?\/[^\s"'<>\\]+|\/\/[^\s"'<>\\]+/i);
+        if (match) {
+          const extracted = normalizeMediaCandidate(match[0]);
+          if (extracted) return extracted;
+        }
+        continue;
+      }
       if (!value || typeof value !== 'object' || seen.has(value)) continue;
       seen.add(value);
-      for (const key of ['main_url', 'mainUrl', 'video_url', 'videoUrl', 'play_url', 'playUrl', 'url']) {
+      const keys = ['main_url', 'mainUrl', 'video_url', 'videoUrl', 'play_url', 'playUrl', 'url', 'src', 'uri', 'play_addr', 'playAddr'];
+      for (const key of keys) {
         const candidate = value[key];
-        if (typeof candidate === 'string' && (candidate.startsWith('https://') || candidate.startsWith('http://')) && isAllowedMediaUrl(candidate)) return candidate;
+        if (typeof candidate === 'string') {
+          const url = normalizeMediaCandidate(candidate);
+          if (url) return url;
+        } else if (candidate && typeof candidate === 'object') stack.push(candidate);
       }
       for (const child of Object.values(value)) if (child && typeof child === 'object') stack.push(child);
     }
@@ -301,7 +331,12 @@ export default function (hg) {
               if (status !== 0) diagnostics.push('备用接口业务码 ' + String(status) + '：' + String(response.data.message || response.data.msg || response.data.base_resp && response.data.base_resp.StatusMessage || '无说明').slice(0, 120));
               else {
                 url = extractFallbackUrl(response.data);
-                if (!url) diagnostics.push('备用接口业务成功，但响应中没有可识别的公开视频 URL；顶层字段：' + Object.keys(response.data).slice(0, 16).join(','));
+                if (!url) {
+                  const main = response.data.main_url;
+                  const mainType = main === null ? 'null' : Array.isArray(main) ? 'array' : typeof main;
+                  const mainPreview = typeof main === 'string' ? main.slice(0, 100).replace(/[?&](?:token|auth_key|sign|signature)=[^&]*/ig, '$1=[已隐藏]') : '';
+                  diagnostics.push('备用接口业务成功，但 main_url 无法解析；类型：' + mainType + (mainPreview ? '；内容开头：' + mainPreview : '') + '；顶层字段：' + Object.keys(response.data).slice(0, 16).join(','));
+                }
               }
             }
           } catch (error) {
