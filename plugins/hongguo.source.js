@@ -1,7 +1,7 @@
 export const meta = {
   id: 'hongguo.source',
   name: '红果短剧',
-  version: '1.0.8',
+  version: '1.0.9',
   updateUrl: 'https://raw.githubusercontent.com/603466551/HGhub-Plugin/main/plugins/hongguo.source.js',
   protocol: 1,
   kind: 'source',
@@ -40,16 +40,15 @@ export default function (hg) {
   function cleanUrl(value) { return String(value || '').replace(/\u002F/gi, '/').replace(/\\//g, '/').replace(/\u0026/gi, '&').replace(/&amp;/g, '&'); }
   function safeHttps(value) {
     const raw = cleanUrl(value).trim().replace(/[\u0000-\u0020]+/g, '');
-    if (!/^https:\/\//i.test(raw)) return '';
-    try {
-      const u = new URL(raw);
-      if (u.protocol !== 'https:' || !u.hostname || u.username || u.password) return '';
-      return u.href;
-    } catch (_) {
-      // 保留官网下发的签名 CDN URL，避免解析器因非标准参数格式误丢弃。
-      const m = raw.match(/^(https:\/\/[A-Za-z0-9.-]+(?::[0-9]{1,5})?\/[^\s"'<>]*)/i);
-      return m ? m[1].replace(/[),;]+$/, '') : '';
-    }
+    if (!raw) return '';
+    // 官网 CDN 签名 URL 原样保留；先用宽松正则提取，避免 URL 构造器
+    // 因签名参数、转义字符或非标准 query 格式拒绝真实播放地址。
+    const match = raw.match(/https:\/\/[A-Za-z0-9.-]+(?::[0-9]{1,5})?\/[^\s"'<>]*/i);
+    if (!match) return '';
+    const candidate = match[0].replace(/[),;]+$/, '');
+    if (!/^https:\/\/[A-Za-z0-9.-]+(?::[0-9]{1,5})?\//i.test(candidate)) return '';
+    if (/^https:\/\/[^/]*@/i.test(candidate)) return '';
+    return candidate;
   }
   function headers() { return { 'User-Agent': UA, Accept: 'text/html,application/xhtml+xml,application/json, text/plain, */*', 'Accept-Language': 'zh-CN,zh;q=0.9', Referer: SITE + '/' }; }
   async function getText(path, ctx) {
@@ -351,8 +350,10 @@ export default function (hg) {
                 if (!url) {
                   const main = response.data.main_url;
                   const mainType = main === null ? 'null' : Array.isArray(main) ? 'array' : typeof main;
-                  const mainPreview = typeof main === 'string' ? main.slice(0, 100).replace(/[?&](?:token|auth_key|sign|signature)=[^&]*/ig, '$1=[已隐藏]') : '';
-                  diagnostics.push('备用接口业务成功，但 main_url 无法解析；类型：' + mainType + (mainPreview ? '；内容开头：' + mainPreview : '') + '；顶层字段：' + Object.keys(response.data).slice(0, 16).join(','));
+                  const mainPreview = typeof main === 'string' ? main.slice(0, 180).replace(/([?&](?:token|auth_key|sign|signature)=)[^&]*/ig, '$1[已隐藏]') : '';
+                  const mainLength = typeof main === 'string' ? main.length : 0;
+                  const mainKeys = main && typeof main === 'object' ? Object.keys(main).slice(0, 12).join(',') : '';
+                  diagnostics.push('备用接口业务成功，但 main_url 无法解析；类型：' + mainType + '；字符串长度：' + mainLength + (mainPreview ? '；内容开头（凭证已脱敏）：' + mainPreview : '') + (mainKeys ? '；对象字段：' + mainKeys : '') + '；顶层字段：' + Object.keys(response.data).slice(0, 16).join(','));
                 }
               }
             }
