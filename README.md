@@ -27,6 +27,7 @@ HGhub 客户端下载：<https://github.com/Minireel/HGhub/releases>
 | `cg91.source` 91吃瓜 | 首页 / 分类 / 搜索 / 详情 / 播放 | 成人内容，需在设置里开启 |
 | `av591.source` 591AV | 首页 / 分类 / 搜索 / 详情 / 播放 | 成人内容，需在设置里开启 |
 | `huangguo.source` 黄果短剧 | 首页 / 分类 / 榜单 / 搜索 / 详情 / 播放 / 图文 | 成人内容，需在设置里开启 |
+| `hongguo.source` 红果短剧 | 首页 / 真人剧 / 漫剧 / AI剧 / 榜单 / 搜索 / 详情 / 分集 / 公开播放 | 仅提供官网公开可播放集 |
 | `dbku.source` 独播库 | 首页 / 分类 / 筛选 / 搜索 / 详情 / 播放 | |
 | `yingxi.source` 影夕视频 | 首页 / 分类 / 筛选 / 搜索 / 详情 / 播放 | |
 | `hhkan.source` 好好看 | 首页 / 分类 / 搜索 / 详情 / 播放 | |
@@ -59,6 +60,7 @@ plugins/netflixgc.source.js 单文件插件
 plugins/cg91.source.js      单文件插件
 plugins/av591.source.js     单文件插件
 plugins/huangguo.source.js  单文件插件
+plugins/hongguo.source.js   单文件插件
 plugins/dbku.source.js     单文件插件
 plugins/yingxi.source.js   单文件插件
 plugins/hhkan.source.js   单文件插件
@@ -97,3 +99,8 @@ https://raw.githubusercontent.com/poisonhs/HGhub-Plugin/main/manifest/manifest.j
 - `tangxin.vlog`、`av321.source`、`av591.source`、`cg91.source`、`hanime16.source`、`heiliao.source`、`hl365.source`、`lovebox.source`、`hlws.source`、`huangguo.source`、`chengguo.source`、`zy155.source`、`iqiyizy.source`、`ikunzy.source` 与 `lz.source` 声明了 `meta.mature`，宿主默认隐藏，需在设置里允许成人内容后才会出现。
 - 数据与播放地址来自上游采集接口，站点换域名或改接口会导致插件失效；换地址时改 `plugins/bfzy.source.js` 顶部的 `API` 常量。
 - 流地址有时效，播放中途失效时宿主会带 `reason: "refresh"` 重新调用插件解析。
+
+
+## 红果短剧源
+
+新增 `hongguo.source`，使用红果官网公开页面与公开播放接口；仅解析官网可公开播放的集数，不绕过付费或锁定限制。插件文件内配置了 `meta.updateUrl`，可从插件更新地址直接检查新版本。订阅清单已加入该插件。
