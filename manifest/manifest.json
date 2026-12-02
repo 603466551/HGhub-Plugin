@@ -204,6 +204,13 @@
       "version": "1.0.1",
       "description": "量子资源网（lzcaiji.com）采集接口单文件数据源：lzzyapi.com 主接口 + cj.lziapi.com 备用，ac=list 已带封面与备注（一页 13KB），详情走 ac=detail，16.6 万条片库、8327 页可翻；分类树照 class 建父子两级，父栏目自身几乎不挂条目，列表按子栏目顺序接续翻页；首页给今日更新与五个大栏目；每条作品两组地址——lzm3u8 直连清单排第一，liangzi 的 /share/<hash> 分享页在无直连时改走 external 交给浏览器；分片是明文 MPEG-TS（无 EXT-X-KEY），18 个分流域名实测 17 个正常；不提供体育（36 及足球/篮球/网球/斯诺克 37-40），分类树不出现、条目在全站列表与搜索里一并过滤；其余栏目含伦理片照原样给出，故声明 mature",
       "url": "../plugins/lz.source.js"
+    },
+    {
+      "id": "hongguo.source",
+      "name": "红果短剧",
+      "version": "1.0.0",
+      "description": "红果官网：真人剧、漫剧、AI剧、热播榜、搜索、详情、分集与公开播放地址",
+      "url": "../plugins/hongguo.source.js"
     }
   ]
 }
