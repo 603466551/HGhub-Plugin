@@ -1,7 +1,7 @@
 export const meta = {
   id: 'hongguo.source',
   name: '红果短剧',
-  version: '1.1.2',
+  version: '1.1.3',
   protocol: 1,
   kind: 'source',
   description: '红果短剧官网内容源：真人剧、漫剧、AI剧、热播榜、搜索、详情、分集与官网公开播放地址。',
@@ -321,20 +321,29 @@ export default function (hg) {
   return {
     home: {
       async getSections(params, ctx) {
-        // 首页优先走官网首页 SSR，分类页接口变化或失败时仍可展示首页内容。
-        let homeError = '';
-        try {
-          const html = await getText('/', ctx);
-          const homeSections = parseHomeSections(html);
-          if (homeSections.length) return { items: homeSections, next: null };
-        } catch (error) {
-          homeError = String(error && error.message || error).slice(0, 160);
+        // 不请求官网根路径：首页直接使用榜单与分类页，避开根路径请求在部分 HGhub 运行环境中的异常。
+        const jobs = [
+          { id: 'rank:hot-drama', title: '红果热播榜', run: () => browseCategory('hot-drama', 1, '', ctx) },
+          ...TYPES.map(t => ({ id: t.id, title: t.label, run: () => browseCategory(t.id, 1, '', ctx) })),
+        ];
+        const results = await Promise.all(jobs.map(async job => {
+          try { return { job, result: await job.run() }; }
+          catch (error) { return { job, error: String(error && error.message || error).slice(0, 180) }; }
+        }));
+        const sections = [];
+        for (const entry of results) {
+          const r = entry.result;
+          if (!r || !Array.isArray(r.items) || !r.items.length) continue;
+          if (entry.job.id === 'rank:hot-drama') {
+            sections.push({ id: entry.job.id, title: entry.job.title, layout: 'banner', imageAspect: 'portrait', items: r.items.slice(0, 10), more: true });
+          } else {
+            sections.push({ id: entry.job.id, title: entry.job.title, layout: 'row', imageAspect: 'portrait', items: r.items, more: true });
+          }
         }
-        const jobs = [browseCategory('hot-drama', 1, '', ctx).catch(() => null), ...TYPES.map(t => browseCategory(t.id, 1, '', ctx).catch(() => null))];
-        const results = await Promise.all(jobs), sections = [];
-        if (results[0] && results[0].items.length) sections.push({ id: 'rank:hot-drama', title: '红果热播榜', layout: 'banner', imageAspect: 'portrait', items: results[0].items.slice(0, 10), more: true });
-        TYPES.forEach((t, i) => { const r = results[i + 1]; if (r && r.items.length) sections.push({ id: t.id, title: t.label, layout: 'row', imageAspect: 'portrait', items: r.items, more: true }); });
-        if (!sections.length) fail('UPSTREAM_ERROR', '红果首页暂时没有内容：官网首页卡片未解析成功' + (homeError ? '；首页请求：' + homeError : '；分类接口也未返回数据'));
+        if (!sections.length) {
+          const details = results.map(x => x.job.title + '：' + (x.error || '接口未返回作品')).join('；');
+          fail('UPSTREAM_ERROR', '红果首页暂时没有内容：' + details);
+        }
         return { items: sections, next: null };
       },
       async listSection(params, ctx) {
