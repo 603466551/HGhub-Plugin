@@ -1,7 +1,7 @@
 export const meta = {
   id: 'hongguo.source',
   name: '红果短剧',
-  version: '1.0.1',
+  version: '1.0.2',
   updateUrl: 'https://raw.githubusercontent.com/603466551/HGhub-Plugin/main/plugins/hongguo.source.js',
   protocol: 1,
   kind: 'source',
@@ -180,6 +180,55 @@ export default function (hg) {
     cache['detail:' + sid] = { value: item, expires: Date.now() + 30000 };
     return item;
   }
+  function findVideoPlayerInfo(root) {
+    const seen = new Set(), stack = [root];
+    while (stack.length) {
+      const value = stack.pop();
+      if (!value || typeof value !== 'object' || seen.has(value)) continue;
+      seen.add(value);
+      if (value.video_player_info && typeof value.video_player_info === 'object') {
+        const info = value.video_player_info;
+        const url = info.main_url || info.mainUrl || info.video_url || info.play_url || '';
+        if (url) return { info, url };
+      }
+      const direct = value.main_url || value.mainUrl || value.video_url || value.play_url;
+      if (typeof direct === 'string' && /^https?:\\/\\//i.test(direct)) return { info: value, url: direct };
+      for (const child of Object.values(value)) if (child && typeof child === 'object') stack.push(child);
+    }
+    return null;
+  }
+  async function getOfficialEpisodeUrl(sid, episode, ctx) {
+    const first = Number(episode.index) === 1;
+    const path = '/player/' + encodeURIComponent(sid) + (first ? '' : '/' + encodeURIComponent(episode.id));
+    const html = await getText(path, ctx);
+    let router;
+    try { router = readRouterData(html); } catch (_) { router = null; }
+    const found = router && findVideoPlayerInfo(router);
+    let candidate = found && found.url || '';
+    if (!candidate) {
+      const patterns = [
+        /["']main_url["']\\s*:\\s*["']((?:https?:)?\\/\\/[^"']+)["']/i,
+        /<video\\b[^>]*\\bsrc=["']([^"']+)["']/i
+      ];
+      for (const pattern of patterns) { const match = html.match(pattern); if (match) { candidate = match[1]; break; } }
+    }
+    const url = isAllowedMediaUrl(candidate);
+    return url ? { url, info: found && found.info || {} } : null;
+  }
+  function extractFallbackUrl(payload) {
+    const seen = new Set(), stack = [payload];
+    while (stack.length) {
+      const value = stack.pop();
+      if (!value || typeof value !== 'object' || seen.has(value)) continue;
+      seen.add(value);
+      for (const key of ['main_url', 'mainUrl', 'video_url', 'videoUrl', 'play_url', 'playUrl', 'url']) {
+        const candidate = value[key];
+        if (typeof candidate === 'string' && /^https?:\\/\\//i.test(candidate) && isAllowedMediaUrl(candidate)) return candidate;
+      }
+      for (const child of Object.values(value)) if (child && typeof child === 'object') stack.push(child);
+    }
+    return '';
+  }
   function isAllowedMediaUrl(value) {
     const raw = safeHttps(value); if (!raw) return '';
     try {
@@ -228,14 +277,25 @@ export default function (hg) {
         const detail = await loadDetail(sid, ctx), episode = detail.playlists[0].episodes.find(x => x.id === vid);
         if (!episode) fail('NOT_FOUND', '这集不属于当前作品');
         if (episode.locked) fail('CONTENT_LOCKED', '官网未开放这一集的公开播放');
-        const response = await postJson('/api/video/protected/fallback-play-info', { item_id: vid }, ctx);
-        if (!response.ok) fail('UPSTREAM_ERROR', '红果公开播放接口暂不可用（HTTP ' + response.status + '）');
-        const payload = response.data;
-        if (!payload || typeof payload !== 'object' || Number(payload.base_resp && payload.base_resp.StatusCode != null ? payload.base_resp.StatusCode : payload.code || -1) !== 0) fail('CONTENT_LOCKED', '这一集没有可用的官网公开播放地址');
-        const url = isAllowedMediaUrl(payload.main_url);
-        if (!url) fail('CONTENT_LOCKED', '官网没有返回受支持的公开 MP4 地址');
+        let url = '';
+        let playerInfo = null;
+        try {
+          const official = await getOfficialEpisodeUrl(sid, episode, ctx);
+          if (official) { url = official.url; playerInfo = official.info; }
+        } catch (_) {}
+        if (!url) {
+          const response = await postJson('/api/video/protected/fallback-play-info', { item_id: vid }, ctx);
+          if (response.ok && response.data && typeof response.data === 'object') {
+            const status = response.data.base_resp && response.data.base_resp.StatusCode != null
+              ? Number(response.data.base_resp.StatusCode)
+              : response.data.code == null ? 0 : Number(response.data.code);
+            if (status === 0) url = extractFallbackUrl(response.data);
+          }
+        }
+        if (!url) fail('CONTENT_LOCKED', '官网没有为这一集返回可用的公开 MP4 地址；可能是未开放集数或官网播放接口暂不可用');
+
         const streams = [{ url, kind: 'media', format: 'progressive', label: '官网公开 MP4', headers: { 'User-Agent': UA, Referer: SITE + '/' } }];
-        const out = { streams }, expires = Number(payload.url_expire);
+        const out = { streams }, expires = Number(playerInfo && (playerInfo.url_expire || playerInfo.expire_time) || 0);
         if (Number.isFinite(expires) && expires > 0) out.expiresAt = expires * 1000;
         return out;
       },
