@@ -1,0 +1,255 @@
+export const meta = {
+  id: 'hongguo.source',
+  name: '红果短剧',
+  version: '1.0.0',
+  updateUrl: 'https://raw.githubusercontent.com/603466551/HGhub-Plugin/main/plugins/hongguo.source.js',
+  protocol: 1,
+  kind: 'source',
+  description: '红果短剧官网内容源：真人剧、漫剧、AI剧、热播榜、搜索、详情、分集与官网公开播放地址。',
+  author: 'community',
+  linkDomains: ['hongguoduanju.com', 'www.hongguoduanju.com'],
+  defaultHeaders: {
+    Referer: 'https://hongguoduanju.com/',
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
+    'Accept-Language': 'zh-CN,zh;q=0.9',
+  },
+  timeouts: { read: 15, playback: 15 },
+};
+const SITE = 'https://hongguoduanju.com';
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
+const TYPES = [
+  { id: 'real-drama', label: '真人剧' },
+  { id: 'comic-drama', label: '漫剧' },
+  { id: 'ai-drama', label: 'AI剧' },
+];
+const RANKS = [
+  { id: 'rank:hot-drama', label: '综合热播榜', path: 'hot-drama' },
+  { id: 'rank:hot-real-drama', label: '真人剧榜', path: 'hot-real-drama' },
+  { id: 'rank:hot-comic-drama', label: '漫剧榜', path: 'hot-comic-drama' },
+  { id: 'rank:hot-ai-drama', label: 'AI剧榜', path: 'hot-ai-drama' },
+];
+export default function (hg) {
+  const cache = Object.create(null);
+  function fail(code, message) { throw new hg.PluginError(code, message); }
+  function pageOf(value) { const n = parseInt(value || '1', 10); return Number.isFinite(n) && n > 0 ? Math.min(n, 50) : 1; }
+  function cleanText(value) {
+    return String(value == null ? '' : value)
+      .replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;|&#x27;/gi, "'")
+      .replace(/&lt;/g, '<').replace(/&gt;/g, '>').trim();
+  }
+  function cleanUrl(value) { return String(value || '').replace(/\\u002F/gi, '/').replace(/\\\//g, '/').replace(/\\u0026/gi, '&').replace(/&amp;/g, '&'); }
+  function safeHttps(value) {
+    try { const u = new URL(cleanUrl(value)); return u.protocol === 'https:' && !u.username && !u.password ? u.href : ''; }
+    catch (_) { return ''; }
+  }
+  function headers() { return { 'User-Agent': UA, Accept: 'text/html,application/xhtml+xml,application/json, text/plain, */*', 'Accept-Language': 'zh-CN,zh;q=0.9', Referer: SITE + '/' }; }
+  async function getText(path, ctx) {
+    const res = await hg.http.fetch({ url: SITE + path, method: 'GET', headers: headers(), responseType: 'text', timeoutMs: 12000, retry: 1, signal: ctx && ctx.signal });
+    if (!res.ok) fail(res.status === 404 ? 'NOT_FOUND' : 'UPSTREAM_ERROR', '红果页面请求失败（HTTP ' + res.status + '）');
+    if (typeof res.data !== 'string' || !res.data) fail('UPSTREAM_CHANGED', '红果页面没有返回 HTML');
+    return res.data;
+  }
+  async function getJson(path, ctx) {
+    const res = await hg.http.fetch({ url: SITE + path, method: 'GET', headers: Object.assign(headers(), { Accept: 'application/json, text/plain, */*' }), responseType: 'json', timeoutMs: 10000, retry: 1, signal: ctx && ctx.signal });
+    if (!res.ok) fail('UPSTREAM_ERROR', '红果接口请求失败（HTTP ' + res.status + '）');
+    if (!res.data || typeof res.data !== 'object') fail('UPSTREAM_CHANGED', '红果接口返回格式已变化');
+    return res.data;
+  }
+  function postJson(path, body, ctx) {
+    return hg.http.fetch({ url: SITE + path, method: 'POST', headers: Object.assign(headers(), { Accept: 'application/json', 'Content-Type': 'application/json' }), body: { json: body }, responseType: 'json', timeoutMs: 10000, retry: 0, signal: ctx && ctx.signal });
+  }
+  function readRouterData(html) {
+    const source = String(html), match = source.match(/(?:window\\.)?_ROUTER_DATA\\s*=\\s*(\\{)/);
+    if (!match) fail('UPSTREAM_CHANGED', '红果页面没有目录数据');
+    const start = match.index + match[0].length - 1;
+    let depth = 0, quoted = false, escaped = false;
+    for (let i = start; i < source.length; i++) {
+      const ch = source[i];
+      if (quoted) { if (escaped) escaped = false; else if (ch === '\\\\') escaped = true; else if (ch === '"') quoted = false; }
+      else if (ch === '"') quoted = true;
+      else if (ch === '{') depth++;
+      else if (ch === '}' && --depth === 0) {
+        try { return JSON.parse(source.slice(start, i + 1)); }
+        catch (_) { fail('UPSTREAM_CHANGED', '红果页面内嵌数据解析失败'); }
+      }
+    }
+    fail('UPSTREAM_CHANGED', '红果页面内嵌数据不完整');
+  }
+  function mapSeries(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const id = String(raw.series_id || raw.id || raw.video_id || '').trim();
+    const title = cleanText(raw.series_name || raw.series_title || raw.title || raw.name || '');
+    if (!/^\\d{6,}$/.test(id) || !title) return null;
+    const item = { id, title, type: 'short', entryEpisodeId: '1' };
+    const cover = safeHttps(raw.series_cover || raw.cover || raw.cover_url || ''); if (cover) item.cover = cover;
+    const intro = cleanText(raw.series_intro || raw.description || raw.intro || ''); if (intro) item.description = intro.slice(0, 3000);
+    const count = Number(raw.episode_cnt || raw.episode_count || raw.episodeVids && raw.episodeVids.length || 0);
+    if (Number.isFinite(count) && count > 0) { item.episodeCount = count; item.totalEpisodes = count; }
+    const tags = Array.isArray(raw.tags) ? raw.tags : Array.isArray(raw.category_list) ? raw.category_list : [];
+    const labels = tags.map(x => typeof x === 'string' ? x : x && (x.name || x.title || x.tag_name)).filter(Boolean).map(String).slice(0, 12);
+    if (labels.length) item.tags = labels;
+    item.entryEpisodeId = '1';
+    return item;
+  }
+  function mapRows(rows) {
+    const out = [], seen = Object.create(null);
+    for (const raw of rows || []) { const item = mapSeries(raw); if (item && !seen[item.id]) { seen[item.id] = true; out.push(item); } }
+    return out;
+  }
+  function findCategoryData(router, category) {
+    for (const value of Object.values(router && router.loaderData || {})) if (value && value.categoryRoute && value.categoryRoute.contentType === category) return value;
+    return null;
+  }
+  function decodeHtml(value) {
+    return String(value || '').replace(/&(#x[0-9a-f]+|#\\d+|quot|apos|amp|lt|gt);/gi, (entity, key) => {
+      if (key[0] !== '#') return ({ quot: '"', apos: "'", amp: '&', lt: '<', gt: '>' })[key.toLowerCase()];
+      const code = key[1].toLowerCase() === 'x' ? parseInt(key.slice(2), 16) : Number(key.slice(1));
+      try { return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : entity; } catch (_) { return entity; }
+    });
+  }
+  function parseRanking(html, category) {
+    const seen = Object.create(null), out = [], articles = String(html).match(/<article\\b[^>]*>[\\s\\S]*?<\\/article>/gi) || [];
+    for (const article of articles) {
+      const heading = article.match(/<h2\\b[^>]*\\bid=["']rank-title-(\\d+)["'][^>]*>([\\s\\S]*?)<\\/h2>/i);
+      if (!heading || !article.includes('/detail?series_id=' + heading[1])) continue;
+      const title = decodeHtml(heading[2].replace(/<[^>]*>/g, ' ')).trim();
+      const coverMatch = article.match(/<img\\b[^>]*\\bsrc=(?:"([^"]*)"|'([^']*)')/i);
+      const cover = safeHttps(coverMatch ? (coverMatch[1] || coverMatch[2]) : '');
+      const item = { id: heading[1], title, type: 'short', entryEpisodeId: '1' }; if (cover) item.cover = cover;
+      const heatMatch = article.match(/[\\d,.]+\\s*[万亿]?\\s*(?:热度|热搜)/); if (heatMatch) item.description = heatMatch[0];
+      if (!seen[item.id]) { seen[item.id] = true; out.push(item); }
+    }
+    if (!out.length) {
+      const links = String(html).match(/<a\\b[^>]*href=["'][^"']*detail\\?series_id=(\\d+)[^"']*["'][^>]*>([\\s\\S]*?)<\\/a>/gi) || [];
+      for (const link of links) {
+        const m = link.match(/series_id=(\\d+)/), title = decodeHtml(link.replace(/^[\\s\\S]*?>/, '').replace(/<[^>]*>/g, ' ')).trim();
+        if (!m || !title || seen[m[1]]) continue;
+        seen[m[1]] = true; out.push({ id: m[1], title, type: 'short', entryEpisodeId: '1' });
+      }
+    }
+    if (!out.length) fail('UPSTREAM_CHANGED', '红果榜单页面结构已变化：' + category);
+    return out;
+  }
+  async function browseCategory(category, page, genre, ctx) {
+    const pg = pageOf(page);
+    if (TYPES.some(x => x.id === category)) {
+      const path = '/category/' + category + (genre ? '/' + encodeURIComponent(genre) : '') + (pg > 1 ? '?page=' + pg : '');
+      const html = await getText(path, ctx), data = findCategoryData(readRouterData(html), category);
+      if (!data || data.isSuccess === false || !Array.isArray(data.recommendList)) fail('UPSTREAM_CHANGED', '红果分类数据结构已变化');
+      const items = mapRows(data.recommendList), pages = Number(data.pagination && data.pagination.totalPages || 0);
+      return { items, next: pages > pg ? String(pg + 1) : items.length >= 20 ? String(pg + 1) : null };
+    }
+    const rank = RANKS.find(x => x.path === category);
+    if (rank) {
+      const html = await getText('/rank/' + rank.path + (pg > 1 ? '?page=' + pg : ''), ctx), items = parseRanking(html, rank.path);
+      return { items, next: items.length >= 20 && pg < 50 ? String(pg + 1) : null };
+    }
+    fail('INVALID_ARGUMENT', '不支持的红果分类');
+  }
+  async function searchOfficial(query, page, ctx) {
+    const q = String(query || '').trim(); if (!q) return { items: [], next: null };
+    const pg = pageOf(page), payload = await getJson('/api/search/result?aid=8662&query=' + encodeURIComponent(q) + '&page=' + pg, ctx);
+    if (!Array.isArray(payload.searchList)) fail('UPSTREAM_CHANGED', '红果搜索结果结构已变化');
+    const rows = payload.searchList.map(x => x && x.video_data && Object.keys(x.video_data).length ? x.video_data : x), items = mapRows(rows);
+    if (payload.searchList.length && !items.length) fail('UPSTREAM_CHANGED', '红果搜索字段发生变化，无法识别结果');
+    return { items, next: payload.hasMore === true && pg < 50 ? String(pg + 1) : null };
+  }
+  function findPlayerData(router, sid) {
+    for (const value of Object.values(router && router.loaderData || {})) if (value && value.seriesDetail && String(value.seriesDetail.series_id || '') === String(sid) && value.isSuccess !== false) return value;
+    return null;
+  }
+  async function loadDetail(sid, ctx) {
+    const cached = cache['detail:' + sid]; if (cached && cached.expires > Date.now()) return cached.value;
+    const html = await getText('/player/' + encodeURIComponent(sid), ctx), data = findPlayerData(readRouterData(html), sid);
+    if (!data) fail('NOT_FOUND', '红果没有返回这部剧的详情');
+    const raw = data.seriesDetail, item = mapSeries({
+      series_id: sid, series_name: raw.series_name, series_cover: raw.series_cover,
+      series_intro: raw.series_intro || raw.description, episode_cnt: raw.episode_cnt || raw.series_episode_info && raw.series_episode_info.episode_cnt,
+      tags: raw.tags || raw.category_list,
+    });
+    if (!item) fail('UPSTREAM_CHANGED', '红果详情字段已变化');
+    const vids = Array.isArray(raw.vid_list) ? raw.vid_list.map(String) : [];
+    if (!vids.length || vids.some(v => !/^\\d{1,30}$/.test(v)) || new Set(vids).size !== vids.length) fail('UPSTREAM_CHANGED', '红果分集列表无效');
+    const accessibleRaw = raw.accessible_episode_cnt, accessible = accessibleRaw != null && /^\\d+$/.test(String(accessibleRaw)) ? Math.min(Number(accessibleRaw), vids.length) : null;
+    const episodes = vids.map((vid, i) => {
+      const ep = { id: vid, index: i + 1, episodeNumber: i + 1, label: '第' + (i + 1) + '集' };
+      if (accessible != null && i >= accessible) { ep.locked = true; ep.lockReason = '官网未开放公开播放'; }
+      return ep;
+    });
+    item.episodeCount = episodes.length; item.totalEpisodes = episodes.length;
+    item.playlists = [{ id: 'main', label: '正片', kind: 'main', episodes }];
+    cache['detail:' + sid] = { value: item, expires: Date.now() + 30000 };
+    return item;
+  }
+  function isAllowedMediaUrl(value) {
+    const raw = safeHttps(value); if (!raw) return '';
+    try {
+      const u = new URL(raw), host = u.hostname.toLowerCase();
+      if (host === 'hongguoduanju.com') return u.pathname.indexOf('/video/public/') === 0 ? u.href : '';
+      if (/(^|\\.)(qznovelvod|fqnovelvod|douyinvod)\\.com$/.test(host)) return u.href;
+    } catch (_) {}
+    return '';
+  }
+  return {
+    home: {
+      async getSections(params, ctx) {
+        const jobs = [browseCategory('hot-drama', 1, '', ctx).catch(() => null), ...TYPES.map(t => browseCategory(t.id, 1, '', ctx).catch(() => null))];
+        const results = await Promise.all(jobs), sections = [];
+        if (results[0] && results[0].items.length) sections.push({ id: 'rank:hot-drama', title: '红果热播榜', layout: 'banner', imageAspect: 'portrait', items: results[0].items.slice(0, 10), more: true });
+        TYPES.forEach((t, i) => { const r = results[i + 1]; if (r && r.items.length) sections.push({ id: t.id, title: t.label, layout: 'row', imageAspect: 'portrait', items: r.items, more: true }); });
+        if (!sections.length) fail('UPSTREAM_ERROR', '红果首页暂时没有内容');
+        return { items: sections, next: null };
+      },
+      async listSection(params, ctx) {
+        const id = String(params && params.sectionId || '');
+        if (id.indexOf('rank:') === 0) return browseCategory(id.slice(5), pageOf(params && params.cursor), '', ctx);
+        return browseCategory(id, pageOf(params && params.cursor), '', ctx);
+      },
+    },
+    catalog: {
+      getCategories() { return [...TYPES.map(x => ({ id: x.id, label: x.label })), { id: 'rankings', label: '排行榜', children: RANKS.map(x => ({ id: x.id, label: x.label })) }]; },
+      async list(params, ctx) {
+        const id = String(params && params.categoryId || 'real-drama');
+        if (id === 'rankings') return browseCategory('hot-drama', pageOf(params && params.cursor), '', ctx);
+        if (id.indexOf('rank:') === 0) return browseCategory(id.slice(5), pageOf(params && params.cursor), '', ctx);
+        const parts = id.split('/');
+        return browseCategory(parts[0], pageOf(params && params.cursor), parts[1] || '', ctx);
+      },
+    },
+    search: { async search(params, ctx) { return searchOfficial(params && params.query, params && params.cursor, ctx); } },
+    media: {
+      async getDetail(params, ctx) {
+        const id = String(params && params.id || '').trim();
+        if (!/^\\d{6,30}$/.test(id)) fail('INVALID_ARGUMENT', '红果作品 ID 无效');
+        return loadDetail(id, ctx);
+      },
+      async resolvePlayback(params, ctx) {
+        const sid = String(params && params.mediaId || '').trim(), vid = String(params && params.episodeId || '').trim();
+        if (!/^\\d{6,30}$/.test(sid) || !/^\\d{1,30}$/.test(vid)) fail('INVALID_ARGUMENT', '红果作品或分集 ID 无效');
+        const detail = await loadDetail(sid, ctx), episode = detail.playlists[0].episodes.find(x => x.id === vid);
+        if (!episode) fail('NOT_FOUND', '这集不属于当前作品');
+        if (episode.locked) fail('CONTENT_LOCKED', '官网未开放这一集的公开播放');
+        const response = await postJson('/api/video/protected/fallback-play-info', { item_id: vid }, ctx);
+        if (!response.ok) fail('UPSTREAM_ERROR', '红果公开播放接口暂不可用（HTTP ' + response.status + '）');
+        const payload = response.data;
+        if (!payload || typeof payload !== 'object' || Number(payload.base_resp && payload.base_resp.StatusCode != null ? payload.base_resp.StatusCode : payload.code || -1) !== 0) fail('CONTENT_LOCKED', '这一集没有可用的官网公开播放地址');
+        const url = isAllowedMediaUrl(payload.main_url);
+        if (!url) fail('CONTENT_LOCKED', '官网没有返回受支持的公开 MP4 地址');
+        const streams = [{ url, kind: 'media', format: 'progressive', label: '官网公开 MP4', headers: { 'User-Agent': UA, Referer: SITE + '/' } }];
+        const out = { streams }, expires = Number(payload.url_expire);
+        if (Number.isFinite(expires) && expires > 0) out.expiresAt = expires * 1000;
+        return out;
+      },
+      matchUrl(params) {
+        try {
+          const u = new URL(String(params && params.url || ''));
+          if (u.hostname.toLowerCase().replace(/^www\\./, '') !== 'hongguoduanju.com') return null;
+          const sid = u.searchParams.get('series_id') || (u.pathname.match(/^\\/player\\/(\\d+)/) || [])[1];
+          if (!/^\\d{6,30}$/.test(String(sid || ''))) return null;
+          const m = u.pathname.match(/^\\/player\\/\\d+\\/(\\d+)/);
+          return m ? { mediaId: String(sid), episodeId: m[1] } : { mediaId: String(sid) };
+        } catch (_) { return null; }
+      },
+    },
+  };
+}
