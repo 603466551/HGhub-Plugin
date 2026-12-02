@@ -197,13 +197,6 @@
       "version": "1.0.1",
       "description": "ikun资源站（ikunzy.com）采集接口单文件数据源：ikunzyapi.com 与 www 备用域名同一份接口，ac=detail 一次带全量字段与 vod_play_url 直连 m3u8，6.7 万条片库、3395 页可翻；分类树照接口返回的 class 建父子两级，父栏目（电影/连续剧/综艺/动漫）本身一条不挂，列表按子栏目顺序接续翻页直到走完；接口里有几个空壳栏目（内地明星/港台明星）先探一页，空的不展示；首页给今日更新与五个大栏目；只藏体育（40 连同 11 个子栏目），其余栏目含站点自己的成人栏目照原样给出，故声明 mature；分片是标准 MPEG-TS（明文、video/mp2t），清单与分片分属两个 CDN 域名",
       "url": "../plugins/ikunzy.source.js"
-    },
-    {
-      "id": "maoyan.source",
-      "name": "猫眼资源站",
-      "version": "1.0.1",
-      "description": "猫眼资源站（maoyanzy.com）采集接口单文件数据源：api.maoyanapi.top 的 ac=detail 一次带全量字段与 vod_play_url，3.4 万条片库、1159 页可翻（每页 30 条）；分类树照 class 建父子两级，父栏目自身不挂条目，列表按子栏目顺序接续翻页并跳过空壳子栏目；首页给今日更新与五个大栏目；封面是 http 地址，插件统一换成 https；分片是 AES-128 加密 HLS，清单、key 与分片同域；播放域名一半节点证书过期（36.151.195.x），插件在解析阶段先连着探 master→变体→key，探通为止（最多 4 次），借此把落点钉在正常节点上再交给宿主；4 次全失败会给出可读原因；只藏体育（17 及 NBA/足球/篮球），其余栏目含站点自己的成人栏目照原样给出，故声明 mature",
-      "url": "../plugins/maoyan.source.js"
     }
   ]
 }
