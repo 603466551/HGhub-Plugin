@@ -216,7 +216,7 @@ export default function (hg) {
     if (value == null) return '';
     let raw = String(value).trim();
     if (!raw) return '';
-    raw = raw.replace(/^["']|["']$/g, '').replace(/\\\\\//g, '/').replace(/\\u002[fF]/g, '/').replace(/&amp;/g, '&');
+    raw = raw.replace(/^["']|["']$/g, '').split('\\/').join('/').split('\\u002f').join('/').replace(/&amp;/g, '&');
     if (raw.startsWith('//')) raw = 'https:' + raw;
     if (/^https?%3a%2f%2f/i.test(raw)) {
       try { raw = decodeURIComponent(raw); } catch (_) {}
@@ -235,8 +235,8 @@ export default function (hg) {
       if (typeof value === 'string') {
         const direct = normalizeMediaCandidate(value);
         if (direct) return direct;
-        const normalized = value.split('\\\\/').join('/').replace(/\\\\u002f/gi, '/');
-        const match = normalized.match(/https?:\\/\\/[^\\s"'<>]+|\\/\\/[^\\s"'<>]+/i);
+        const normalized = value.split('\\/').join('/').split('\\u002f').join('/');
+        const match = normalized.match(/https?:\/\/[^\s"'<>]+|\/\/[^\s"'<>]+/i);
         if (match) {
           const extracted = normalizeMediaCandidate(match[0]);
           if (extracted) return extracted;
