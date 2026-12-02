@@ -235,7 +235,8 @@ export default function (hg) {
       if (typeof value === 'string') {
         const direct = normalizeMediaCandidate(value);
         if (direct) return direct;
-        const match = value.match(/https?:\\?\\?\/\\?\\?\/[^\s"'<>\\]+|\/\/[^\s"'<>\\]+/i);
+        const normalized = value.split('\\\\/').join('/').replace(/\\\\u002f/gi, '/');
+        const match = normalized.match(/https?:\\/\\/[^\\s"'<>]+|\\/\\/[^\\s"'<>]+/i);
         if (match) {
           const extracted = normalizeMediaCandidate(match[0]);
           if (extracted) return extracted;
