@@ -37,7 +37,7 @@ export default function (hg) {
       .replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;|&#x27;/gi, "'")
       .replace(/&lt;/g, '<').replace(/&gt;/g, '>').trim();
   }
-  function cleanUrl(value) { return String(value || '').replace(/\\u002F/gi, '/').replace(/\\\//g, '/').replace(/\\u0026/gi, '&').replace(/&amp;/g, '&'); }
+  function cleanUrl(value) { return String(value || '').replace(/\u002F/gi, '/').replace(/\\//g, '/').replace(/\u0026/gi, '&').replace(/&amp;/g, '&'); }
   function safeHttps(value) {
     try { const u = new URL(cleanUrl(value)); return u.protocol === 'https:' && !u.username && !u.password ? u.href : ''; }
     catch (_) { return ''; }
@@ -59,13 +59,13 @@ export default function (hg) {
     return hg.http.fetch({ url: SITE + path, method: 'POST', headers: Object.assign(headers(), { Accept: 'application/json', 'Content-Type': 'application/json' }), body: { json: body }, responseType: 'json', timeoutMs: 10000, retry: 0, signal: ctx && ctx.signal });
   }
   function readRouterData(html) {
-    const source = String(html), match = source.match(/(?:window\\.)?_ROUTER_DATA\\s*=\\s*(\\{)/);
+    const source = String(html), match = source.match(/(?:window\.)?_ROUTER_DATA\s*=\s*(\{)/);
     if (!match) fail('UPSTREAM_CHANGED', '红果页面没有目录数据');
     const start = match.index + match[0].length - 1;
     let depth = 0, quoted = false, escaped = false;
     for (let i = start; i < source.length; i++) {
       const ch = source[i];
-      if (quoted) { if (escaped) escaped = false; else if (ch === '\\\\') escaped = true; else if (ch === '"') quoted = false; }
+      if (quoted) { if (escaped) escaped = false; else if (ch === '\\') escaped = true; else if (ch === '"') quoted = false; }
       else if (ch === '"') quoted = true;
       else if (ch === '{') depth++;
       else if (ch === '}' && --depth === 0) {
@@ -79,7 +79,7 @@ export default function (hg) {
     if (!raw || typeof raw !== 'object') return null;
     const id = String(raw.series_id || raw.id || raw.video_id || '').trim();
     const title = cleanText(raw.series_name || raw.series_title || raw.title || raw.name || '');
-    if (!/^\\d{6,}$/.test(id) || !title) return null;
+    if (!/^\d{6,}$/.test(id) || !title) return null;
     const item = { id, title, type: 'short', entryEpisodeId: '1' };
     const cover = safeHttps(raw.series_cover || raw.cover || raw.cover_url || ''); if (cover) item.cover = cover;
     const intro = cleanText(raw.series_intro || raw.description || raw.intro || ''); if (intro) item.description = intro.slice(0, 3000);
@@ -101,28 +101,28 @@ export default function (hg) {
     return null;
   }
   function decodeHtml(value) {
-    return String(value || '').replace(/&(#x[0-9a-f]+|#\\d+|quot|apos|amp|lt|gt);/gi, (entity, key) => {
+    return String(value || '').replace(/&(#x[0-9a-f]+|#\d+|quot|apos|amp|lt|gt);/gi, (entity, key) => {
       if (key[0] !== '#') return ({ quot: '"', apos: "'", amp: '&', lt: '<', gt: '>' })[key.toLowerCase()];
       const code = key[1].toLowerCase() === 'x' ? parseInt(key.slice(2), 16) : Number(key.slice(1));
       try { return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : entity; } catch (_) { return entity; }
     });
   }
   function parseRanking(html, category) {
-    const seen = Object.create(null), out = [], articles = String(html).match(/<article\\b[^>]*>[\\s\\S]*?<\\/article>/gi) || [];
+    const seen = Object.create(null), out = [], articles = String(html).match(/<article\b[^>]*>[\s\S]*?<\/article>/gi) || [];
     for (const article of articles) {
-      const heading = article.match(/<h2\\b[^>]*\\bid=["']rank-title-(\\d+)["'][^>]*>([\\s\\S]*?)<\\/h2>/i);
+      const heading = article.match(/<h2\b[^>]*\bid=["']rank-title-(\d+)["'][^>]*>([\s\S]*?)<\/h2>/i);
       if (!heading || !article.includes('/detail?series_id=' + heading[1])) continue;
       const title = decodeHtml(heading[2].replace(/<[^>]*>/g, ' ')).trim();
-      const coverMatch = article.match(/<img\\b[^>]*\\bsrc=(?:"([^"]*)"|'([^']*)')/i);
+      const coverMatch = article.match(/<img\b[^>]*\bsrc=(?:"([^"]*)"|'([^']*)')/i);
       const cover = safeHttps(coverMatch ? (coverMatch[1] || coverMatch[2]) : '');
       const item = { id: heading[1], title, type: 'short', entryEpisodeId: '1' }; if (cover) item.cover = cover;
-      const heatMatch = article.match(/[\\d,.]+\\s*[万亿]?\\s*(?:热度|热搜)/); if (heatMatch) item.description = heatMatch[0];
+      const heatMatch = article.match(/[\d,.]+\s*[万亿]?\s*(?:热度|热搜)/); if (heatMatch) item.description = heatMatch[0];
       if (!seen[item.id]) { seen[item.id] = true; out.push(item); }
     }
     if (!out.length) {
-      const links = String(html).match(/<a\\b[^>]*href=["'][^"']*detail\\?series_id=(\\d+)[^"']*["'][^>]*>([\\s\\S]*?)<\\/a>/gi) || [];
+      const links = String(html).match(/<a\b[^>]*href=["'][^"']*detail\?series_id=(\d+)[^"']*["'][^>]*>([\s\S]*?)<\/a>/gi) || [];
       for (const link of links) {
-        const m = link.match(/series_id=(\\d+)/), title = decodeHtml(link.replace(/^[\\s\\S]*?>/, '').replace(/<[^>]*>/g, ' ')).trim();
+        const m = link.match(/series_id=(\d+)/), title = decodeHtml(link.replace(/^[\s\S]*?>/, '').replace(/<[^>]*>/g, ' ')).trim();
         if (!m || !title || seen[m[1]]) continue;
         seen[m[1]] = true; out.push({ id: m[1], title, type: 'short', entryEpisodeId: '1' });
       }
@@ -169,8 +169,8 @@ export default function (hg) {
     });
     if (!item) fail('UPSTREAM_CHANGED', '红果详情字段已变化');
     const vids = Array.isArray(raw.vid_list) ? raw.vid_list.map(String) : [];
-    if (!vids.length || vids.some(v => !/^\\d{1,30}$/.test(v)) || new Set(vids).size !== vids.length) fail('UPSTREAM_CHANGED', '红果分集列表无效');
-    const accessibleRaw = raw.accessible_episode_cnt, accessible = accessibleRaw != null && /^\\d+$/.test(String(accessibleRaw)) ? Math.min(Number(accessibleRaw), vids.length) : null;
+    if (!vids.length || vids.some(v => !/^\d{1,30}$/.test(v)) || new Set(vids).size !== vids.length) fail('UPSTREAM_CHANGED', '红果分集列表无效');
+    const accessibleRaw = raw.accessible_episode_cnt, accessible = accessibleRaw != null && /^\d+$/.test(String(accessibleRaw)) ? Math.min(Number(accessibleRaw), vids.length) : null;
     const episodes = vids.map((vid, i) => {
       const ep = { id: vid, index: i + 1, episodeNumber: i + 1, label: '第' + (i + 1) + '集' };
       if (accessible != null && i >= accessible) { ep.locked = true; ep.lockReason = '官网未开放公开播放'; }
@@ -186,7 +186,7 @@ export default function (hg) {
     try {
       const u = new URL(raw), host = u.hostname.toLowerCase();
       if (host === 'hongguoduanju.com') return u.pathname.indexOf('/video/public/') === 0 ? u.href : '';
-      if (/(^|\\.)(qznovelvod|fqnovelvod|douyinvod)\\.com$/.test(host)) return u.href;
+      if (/(^|\.)(qznovelvod|fqnovelvod|douyinvod)\.com$/.test(host)) return u.href;
     } catch (_) {}
     return '';
   }
@@ -220,12 +220,12 @@ export default function (hg) {
     media: {
       async getDetail(params, ctx) {
         const id = String(params && params.id || '').trim();
-        if (!/^\\d{6,30}$/.test(id)) fail('INVALID_ARGUMENT', '红果作品 ID 无效');
+        if (!/^\d{6,30}$/.test(id)) fail('INVALID_ARGUMENT', '红果作品 ID 无效');
         return loadDetail(id, ctx);
       },
       async resolvePlayback(params, ctx) {
         const sid = String(params && params.mediaId || '').trim(), vid = String(params && params.episodeId || '').trim();
-        if (!/^\\d{6,30}$/.test(sid) || !/^\\d{1,30}$/.test(vid)) fail('INVALID_ARGUMENT', '红果作品或分集 ID 无效');
+        if (!/^\d{6,30}$/.test(sid) || !/^\d{1,30}$/.test(vid)) fail('INVALID_ARGUMENT', '红果作品或分集 ID 无效');
         const detail = await loadDetail(sid, ctx), episode = detail.playlists[0].episodes.find(x => x.id === vid);
         if (!episode) fail('NOT_FOUND', '这集不属于当前作品');
         if (episode.locked) fail('CONTENT_LOCKED', '官网未开放这一集的公开播放');
@@ -243,10 +243,10 @@ export default function (hg) {
       matchUrl(params) {
         try {
           const u = new URL(String(params && params.url || ''));
-          if (u.hostname.toLowerCase().replace(/^www\\./, '') !== 'hongguoduanju.com') return null;
-          const sid = u.searchParams.get('series_id') || (u.pathname.match(/^\\/player\\/(\\d+)/) || [])[1];
-          if (!/^\\d{6,30}$/.test(String(sid || ''))) return null;
-          const m = u.pathname.match(/^\\/player\\/\\d+\\/(\\d+)/);
+          if (u.hostname.toLowerCase().replace(/^www\./, '') !== 'hongguoduanju.com') return null;
+          const sid = u.searchParams.get('series_id') || (u.pathname.match(/^\/player\/(\d+)/) || [])[1];
+          if (!/^\d{6,30}$/.test(String(sid || ''))) return null;
+          const m = u.pathname.match(/^\/player\/\d+\/(\d+)/);
           return m ? { mediaId: String(sid), episodeId: m[1] } : { mediaId: String(sid) };
         } catch (_) { return null; }
       },
