@@ -82,7 +82,7 @@ plugins/lz.source.js 单文件插件
 在 HGhub 里导入下面这个地址即可，它是一份插件列表：
 
 ```
-https://raw.githubusercontent.com/poisonhs/HGhub-Plugin/main/manifest/manifest.json
+https://raw.githubusercontent.com/603466551/HGhub-Plugin/main/manifest/manifest.json
 ```
 
 1. 打开 HGhub，进入 **插件中心 → 导入与订阅**（手机端从「我的」进插件中心）。
