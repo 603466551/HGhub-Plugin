@@ -1,7 +1,7 @@
 export const meta = {
   id: 'maoyan.source',
   name: '猫眼资源站',
-  version: '1.0.0',
+  version: '1.0.1',
   mature: true,
   protocol: 1,
   kind: 'source',
@@ -141,26 +141,54 @@ function parsePlaylists(row) {
   return playlists;
 }
 
-// 这个分流域名的 DNS 里混着两组机器：一组证书正常、正常出清单；另一组证书在 11-16 过期，
-// 连它的请求会 TLS 失败或 301 到别处。也就是新连接大约一半会撞上坏的那组。
-// 探测只用来记录状态、给日志留证据，不用它拦播放——宿主自己的重试会重新解析 DNS。
-async function probeManifest(hg, url, ctx) {
+// 这个分流域名的 DNS 里混着两组机器：209.142.71.101-106 证书正常、正常出清单；
+// 36.151.195.218-235 的证书 2026-11-16 就过期了，连它必然 TLS 失败（http 上则是 301 到别站）。
+// 新连接约一半会撞上坏的那组，所以播放常常“第一次加载不出来”。
+//
+// 宿主的网络层按「校验过的 DNS 答案 + 策略」缓存连接池（pool_idle_timeout 45s、
+// 每主机 6 条空闲连接），探测走的是同一个池。所以这里不只用探测来记日志：
+// 连着探到通为止，等于先把一条落在好节点上的连接焐热，宿主紧接着取清单大概率复用同一条。
+async function fetchText(hg, url, ctx, maxBytes) {
   try {
     const res = await hg.http.fetch({
       url,
       responseType: 'text',
       timeoutMs: 8000,
       retry: 0,
-      maxBytes: 256 * 1024,
+      maxBytes: maxBytes || 256 * 1024,
       signal: ctx.signal,
     });
-    const body = norm(res.data);
-    if (res.ok && body.trimStart().startsWith('#EXTM3U')) return { ok: true, note: `HTTP ${res.status} 清单正常` };
-    return { ok: false, note: `HTTP ${res.status} ${body.replace(/\s+/g, ' ').slice(0, 48) || '非清单'}` };
+    return { ok: res.ok, status: res.status, url: norm(res.url) || url, data: norm(res.data) };
   } catch (error) {
     if (error && error.code === 'CANCELLED') throw error;
-    return { ok: false, note: error && error.code ? error.code : String(error).slice(0, 48) };
+    return { ok: false, status: 0, url, data: '', code: (error && error.code) || 'ERROR' };
   }
+}
+
+// 一次预热：master → 变体 → 解密的 key（若声明了 AES-128），三步都通才算这一次落地。
+async function warmOnce(hg, url, ctx) {
+  const master = await fetchText(hg, url, ctx);
+  if (!master.ok || !master.data.trimStart().startsWith('#EXTM3U')) {
+    return { ok: false, note: master.status ? `HTTP ${master.status}` : master.code || '取不到' };
+  }
+  const uri = master.data.split('\n').map(l => l.trim()).find(l => l && !l.startsWith('#'));
+  if (!uri) return { ok: true, note: '清单正常（无变体）' };
+
+  const variantUrl = new URL(uri, master.url).href;
+  const variant = await fetchText(hg, variantUrl, ctx);
+  if (!variant.ok) return { ok: false, note: `变体 HTTP ${variant.status || variant.code}` };
+
+  const keyLine = /#EXT-X-KEY:METHOD=AES-128[^\n]*/.exec(variant.data);
+  if (keyLine) {
+    const keyUri = /URI="([^"]+)"/.exec(keyLine[0]);
+    if (keyUri) {
+      const key = await fetchText(hg, new URL(keyUri[1], variantUrl).href, ctx, 4096);
+      if (!key.ok || key.data.length !== 16) {
+        return { ok: false, note: `key 异常（${key.status || key.code}，${key.data.length} 字节）` };
+      }
+    }
+  }
+  return { ok: true, note: keyLine ? '清单+变体+key 全通' : '清单+变体全通' };
 }
 
 export default hg => {
@@ -414,12 +442,21 @@ export default hg => {
         if (pos < 0) pos = 0;
         const episode = playlist.episodes[pos];
 
-        const probe = await probeManifest(hg, episode.url, ctx);
-        if (!probe.ok) {
-          hg.log.warn('视频清单这次没探通（域名 DNS 里混着证书过期的旧节点，宿主重试即可）', {
-            url: episode.url,
-            note: probe.note,
-          });
+        // 最多焐四次：每次都是新连接，等于重新抽一次 DNS 结果。
+        let warm = null;
+        for (let attempt = 1; attempt <= 4; attempt++) {
+          warm = await warmOnce(hg, episode.url, ctx);
+          if (warm.ok) {
+            if (attempt > 1) hg.log.info(`视频清单第 ${attempt} 次连通（前几次撞上了证书过期的旧节点）`, { url: episode.url });
+            break;
+          }
+        }
+        if (!warm || !warm.ok) {
+          hg.log.warn('视频清单连续 4 次没连通', { url: episode.url, note: warm ? warm.note : '未知' });
+          throw new hg.PluginError(
+            'UPSTREAM_ERROR',
+            `视频地址连续 4 次都没连通（${warm ? warm.note : '未知'}）：这个站的播放域名有一半节点证书过期，再点一次播放通常会换到正常节点`,
+          );
         }
 
         return {
