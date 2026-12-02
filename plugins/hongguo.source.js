@@ -1,7 +1,7 @@
 export const meta = {
   id: 'hongguo.source',
   name: '红果短剧',
-  version: '1.1.3',
+  version: '1.1.4',
   protocol: 1,
   kind: 'source',
   description: '红果短剧官网内容源：真人剧、漫剧、AI剧、热播榜、搜索、详情、分集与官网公开播放地址。',
@@ -138,16 +138,22 @@ export default function (hg) {
   }
   async function browseCategory(category, page, genre, ctx) {
     const pg = pageOf(page);
-    if (TYPES.some(x => x.id === category)) {
-      const path = '/category/' + category + (genre ? '/' + encodeURIComponent(genre) : '') + (pg > 1 ? '?page=' + pg : '');
-      const html = await getText(path, ctx), data = findCategoryData(readRouterData(html), category);
-      if (!data || data.isSuccess === false || !Array.isArray(data.recommendList)) fail('UPSTREAM_CHANGED', '红果分类数据结构已变化');
-      const items = mapRows(data.recommendList), pages = Number(data.pagination && data.pagination.totalPages || 0);
-      return { items, next: pages > pg ? String(pg + 1) : items.length >= 20 ? String(pg + 1) : null };
+    if (category === 'home' || category === 'short') {
+      const html = await getText('/category?tab=1&sort_type=1' + (pg > 1 ? '&page=' + pg : ''), ctx);
+      const router = readRouterData(html);
+      const loader = router && router.loaderData || {};
+      const data = loader.category_page || loader['category_$'] || null;
+      const rows = data && (data.recommendList || data.categoryData && data.categoryData.recommendList);
+      if (!Array.isArray(rows)) fail('UPSTREAM_CHANGED', '红果首页 SSR 推荐数据不存在');
+      const items = mapRows(rows);
+      return { items, next: items.length >= 12 && pg < 50 ? String(pg + 1) : null };
     }
-    const rank = RANKS.find(x => x.path === category);
+    const typeRank = { 'real-drama': 'hot-real-drama', 'comic-drama': 'hot-comic-drama', 'ai-drama': 'hot-ai-drama' };
+    const rankPath = typeRank[category] || category;
+    const rank = RANKS.find(x => x.path === rankPath);
     if (rank) {
-      const html = await getText('/rank/' + rank.path + (pg > 1 ? '?page=' + pg : ''), ctx), items = parseRanking(html, rank.path);
+      const html = await getText('/rank/' + rank.path + (pg > 1 ? '?page=' + pg : ''), ctx);
+      const items = parseRanking(html, rank.path);
       return { items, next: items.length >= 20 && pg < 50 ? String(pg + 1) : null };
     }
     fail('INVALID_ARGUMENT', '不支持的红果分类');
@@ -321,29 +327,27 @@ export default function (hg) {
   return {
     home: {
       async getSections(params, ctx) {
-        // 不请求官网根路径：首页直接使用榜单与分类页，避开根路径请求在部分 HGhub 运行环境中的异常。
+        // 使用官网已验证的 SSR 分类首页接口；串行调用，避免并发回调在部分宿主运行时中异常。
         const jobs = [
-          { id: 'rank:hot-drama', title: '红果热播榜', run: () => browseCategory('hot-drama', 1, '', ctx) },
-          ...TYPES.map(t => ({ id: t.id, title: t.label, run: () => browseCategory(t.id, 1, '', ctx) })),
+          { id: 'home', title: '红果热播推荐', category: 'home' },
+          { id: 'rank:hot-real-drama', title: '真人剧', category: 'real-drama' },
+          { id: 'rank:hot-comic-drama', title: '漫剧', category: 'comic-drama' },
+          { id: 'rank:hot-ai-drama', title: 'AI剧', category: 'ai-drama' },
         ];
-        const results = await Promise.all(jobs.map(async job => {
-          try { return { job, result: await job.run() }; }
-          catch (error) { return { job, error: String(error && error.message || error).slice(0, 180) }; }
-        }));
         const sections = [];
-        for (const entry of results) {
-          const r = entry.result;
-          if (!r || !Array.isArray(r.items) || !r.items.length) continue;
-          if (entry.job.id === 'rank:hot-drama') {
-            sections.push({ id: entry.job.id, title: entry.job.title, layout: 'banner', imageAspect: 'portrait', items: r.items.slice(0, 10), more: true });
-          } else {
-            sections.push({ id: entry.job.id, title: entry.job.title, layout: 'row', imageAspect: 'portrait', items: r.items, more: true });
+        const errors = [];
+        for (let i = 0; i < jobs.length; i++) {
+          const job = jobs[i];
+          try {
+            const result = await browseCategory(job.category, 1, '', ctx);
+            if (result && Array.isArray(result.items) && result.items.length) {
+              sections.push({ id: job.id, title: job.title, layout: job.id === 'home' ? 'banner' : 'row', imageAspect: 'portrait', items: result.items.slice(0, job.id === 'home' ? 12 : 20), more: true });
+            } else errors.push(job.title + '：接口未返回作品');
+          } catch (error) {
+            errors.push(job.title + '：' + String(error && error.message || error).slice(0, 140));
           }
         }
-        if (!sections.length) {
-          const details = results.map(x => x.job.title + '：' + (x.error || '接口未返回作品')).join('；');
-          fail('UPSTREAM_ERROR', '红果首页暂时没有内容：' + details);
-        }
+        if (!sections.length) fail('UPSTREAM_ERROR', '红果首页暂时没有内容：' + errors.join('；'));
         return { items: sections, next: null };
       },
       async listSection(params, ctx) {
