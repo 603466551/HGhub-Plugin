@@ -1,7 +1,7 @@
 export const meta = {
   id: 'hongguo.source',
   name: '红果短剧',
-  version: '1.1.1',
+  version: '1.1.2',
   protocol: 1,
   kind: 'source',
   description: '红果短剧官网内容源：真人剧、漫剧、AI剧、热播榜、搜索、详情、分集与官网公开播放地址。',
@@ -284,65 +284,57 @@ export default function (hg) {
     return 'progressive';
   }
   function parseHomeCards(block) {
-    const out = [], seen = Object.create(null);
     const source = String(block || '');
-    const anchors = source.match(/<a\b(?=[^>]*href=["'][^"']*detail\?series_id=\d+[^"']*["'])[^>]*>[\s\S]*?<\/a>/gi) || [];
-    for (const anchor of anchors) {
-      const idMatch = anchor.match(/detail\?series_id=(\d+)/i);
+    const out = [], seen = Object.create(null);
+    const anchorRe = /<a\b[^>]*href\s*=\s*(["'])(.*?)\1[^>]*>([\s\S]*?)<\/a>/gi;
+    let match;
+    while ((match = anchorRe.exec(source))) {
+      const href = decodeHtml(match[2]).replace(/&amp;/gi, '&');
+      const idMatch = href.match(/[?&]series_id=(\d+)/i) || href.match(/\/(?:detail|player)\/(\d+)/i);
       if (!idMatch || seen[idMatch[1]]) continue;
-      let title = decodeHtml(anchor.replace(/<script\b[\s\S]*?<\/script>/gi, ' ').replace(/<style\b[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]*>/g, ' ').replace(/&nbsp;|&#160;/gi, ' ').replace(/\s+/g, ' ')).trim();
+      const anchor = match[3] || '';
+      let title = decodeHtml(anchor.replace(/<script\b[\s\S]*?<\/script>/gi, ' ').replace(/<style\b[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]*>/g, ' ').replace(/&nbsp;|&#160;|&#xA0;/gi, ' ').replace(/\s+/g, ' ')).trim();
       if (!title) {
-        const alt = anchor.match(/(?:alt|title)=["']([^"']+)["']/i);
+        const alt = anchor.match(/(?:alt|title|aria-label)\s*=\s*["']([^"']+)["']/i);
         title = alt ? decodeHtml(alt[1]).trim() : '';
       }
-      title = title.replace(/^(?:全|更新至)\s*\d+集?/, '').trim();
+      title = title.replace(/^(?:(?:全|更新至)\s*)?\d+\s*集\s*/, '').trim();
       if (!title) continue;
       const item = { id: idMatch[1], title, type: 'short' };
-      const img = anchor.match(/<(?:img|source)\b[^>]*(?:src|data-src|data-original)=["']([^"']+)["']/i);
-      const cover = safeHttps(img && img[1] || '');
-      if (cover) item.cover = cover;
+      const imgMatch = anchor.match(/<(?:img|source)\b[^>]*>/i);
+      if (imgMatch) {
+        const src = imgMatch[0].match(/\b(?:src|data-src|data-original|data-lazy-src)\s*=\s*(["'])(.*?)\1/i);
+        const cover = safeHttps(src && decodeHtml(src[2]));
+        if (cover) item.cover = cover;
+      }
       seen[item.id] = true;
       out.push(item);
     }
     return out;
   }
   function parseHomeSections(html) {
-    const source = String(html || ''), names = [
-      { marker: '热播短剧', id: 'rank:hot-drama', title: '红果热播榜', layout: 'banner' },
-      { marker: '热播真人剧', id: 'real-drama', title: '真人剧', layout: 'row' },
-      { marker: '热播漫剧', id: 'comic-drama', title: '漫剧', layout: 'row' },
-      { marker: '热播AI剧', id: 'ai-drama', title: 'AI剧', layout: 'row' },
-    ];
-    const sections = [];
-    for (let i = 0; i < names.length; i++) {
-      const start = source.indexOf(names[i].marker);
-      if (start < 0) continue;
-      let end = source.length;
-      for (let j = i + 1; j < names.length; j++) {
-        const next = source.indexOf(names[j].marker, start + names[i].marker.length);
-        if (next >= 0 && next < end) end = next;
-      }
-      const items = parseHomeCards(source.slice(start, end));
-      if (items.length) sections.push({ id: names[i].id, title: names[i].title, layout: names[i].layout, imageAspect: 'portrait', items: items.slice(0, 20), more: true });
-    }
-    if (!sections.length) {
-      const items = parseHomeCards(source);
-      if (items.length) sections.push({ id: 'rank:hot-drama', title: '红果热播推荐', layout: 'row', imageAspect: 'portrait', items: items.slice(0, 30), more: true });
-    }
-    return sections;
+    const items = parseHomeCards(html);
+    if (!items.length) return [];
+    // 不依赖首页标题出现位置切割 HTML，避免导航栏中的重复标题截断卡片列表。
+    return [{ id: 'rank:hot-drama', title: '红果热播推荐', layout: 'row', imageAspect: 'portrait', items: items.slice(0, 40), more: true }];
   }
   return {
     home: {
       async getSections(params, ctx) {
+        // 首页优先走官网首页 SSR，分类页接口变化或失败时仍可展示首页内容。
+        let homeError = '';
+        try {
+          const html = await getText('/', ctx);
+          const homeSections = parseHomeSections(html);
+          if (homeSections.length) return { items: homeSections, next: null };
+        } catch (error) {
+          homeError = String(error && error.message || error).slice(0, 160);
+        }
         const jobs = [browseCategory('hot-drama', 1, '', ctx).catch(() => null), ...TYPES.map(t => browseCategory(t.id, 1, '', ctx).catch(() => null))];
         const results = await Promise.all(jobs), sections = [];
         if (results[0] && results[0].items.length) sections.push({ id: 'rank:hot-drama', title: '红果热播榜', layout: 'banner', imageAspect: 'portrait', items: results[0].items.slice(0, 10), more: true });
         TYPES.forEach((t, i) => { const r = results[i + 1]; if (r && r.items.length) sections.push({ id: t.id, title: t.label, layout: 'row', imageAspect: 'portrait', items: r.items, more: true }); });
-        if (!sections.length) {
-          const html = await getText('/', ctx);
-          sections.push(...parseHomeSections(html));
-        }
-        if (!sections.length) fail('UPSTREAM_ERROR', '红果首页暂时没有内容：分类数据与首页卡片均未解析成功');
+        if (!sections.length) fail('UPSTREAM_ERROR', '红果首页暂时没有内容：官网首页卡片未解析成功' + (homeError ? '；首页请求：' + homeError : '；分类接口也未返回数据'));
         return { items: sections, next: null };
       },
       async listSection(params, ctx) {
