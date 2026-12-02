@@ -1,0 +1,13 @@
+{
+  "name": "红果短剧独立源",
+  "description": "仅管理红果短剧，不包含其他插件",
+  "plugins": [
+    {
+      "id": "hongguo.source",
+      "name": "红果短剧",
+      "version": "1.1.1",
+      "description": "红果官网：真人剧、漫剧、AI剧、热播榜、搜索、详情、分集与公开 CDN 视频流播放",
+      "url": "../plugins/hongguo.source.js"
+    }
+  ]
+}
