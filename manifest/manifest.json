@@ -103,8 +103,8 @@
     {
       "id": "huangguo.source",
       "name": "黄果短剧",
-      "version": "1.3.0",
-      "description": "黄果短剧（huangguoai.com）：首页、分类、搜索、详情、分集；public / dynamic / playback 按 dx150-edge-v1 加密通道请求，实时获取 HLS 主源与 HEVC 备用流",
+      "version": "1.4.0",
+      "description": "黄果短剧（huangguoai.com）：官方 API 多线路自动切换；dx150-edge-v1 加密请求；首页使用 /api/home，支持分类、搜索、详情、分集及实时 HLS/HEVC 播放",
       "url": "../plugins/huangguo.source.js"
     },
     {
