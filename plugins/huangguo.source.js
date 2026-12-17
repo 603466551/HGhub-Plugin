@@ -11,7 +11,7 @@ export const meta = {
   id: 'huangguo.source',
   name: '黄果短剧',
   version: '1.3.0',
-  updateUrl: 'https://raw.githubusercontent.com/603466551/HGhub-Plugin/main/plugins/huangguo.source.js',
+  updateUrl: 'https://cdn.jsdelivr.net/gh/603466551/HGhub-Plugin@main/plugins/huangguo.source.js',
   protocol: 1,
   kind: 'source',
   mature: true,
