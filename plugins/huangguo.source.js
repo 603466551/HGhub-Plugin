@@ -16,7 +16,7 @@
 export const meta = {
   id: 'huangguo.source',
   name: '黄果短剧',
-  version: '1.2.0',
+  version: '1.3.0',
   updateUrl: 'https://raw.githubusercontent.com/603466551/HGhub-Plugin/main/plugins/huangguo.source.js',
   protocol: 1,
   kind: 'source',
@@ -25,7 +25,7 @@ export const meta = {
     Referer: 'https://huangguoai.com/',
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
   },
-  description: '黄果短剧（huangguoai.com）：主站与动态镜像、首页、分类、搜索、详情、分集、HLS 播放及播放接口回退。',
+  description: '黄果短剧（huangguoai.com）：首页、分类、搜索、详情、分集；播放使用 dx150-edge-v1（P-256 ECDH + HKDF-SHA256 + AES-256-GCM）实时取 HLS。',
   linkDomains: ['huangguoai.com', 'www.huangguoai.com'],
 };
 
@@ -81,11 +81,12 @@ export default hg => {
 
   /* ───────── 站点线路（当前选择由宿主保存，经 hg.endpoint 读取） ───────── */
 
-  const currentBase = () => (hg.endpoint.current ? hg.endpoint.current.url : MAIN);
+  const currentBase = () => MAIN;
 
   const timeoutMs = (ctx, maximum) => {
-    if (ctx.deadline === null) return maximum;
-    const remaining = Math.floor(ctx.deadline - Date.now());
+    const deadline = ctx && Number.isFinite(ctx.deadline) ? ctx.deadline : null;
+    if (deadline === null) return maximum;
+    const remaining = Math.floor(deadline - Date.now());
     if (remaining <= 0) throw new hg.PluginError('TIMEOUT', '调用已超时');
     return Math.min(maximum, remaining);
   };
@@ -112,33 +113,383 @@ export default hg => {
     return body;
   };
 
+
+  /* ───────── dx150-edge-v1：官方加密 API 通道 ───────── */
+  const DX_PROTO = 'dx150-edge-v1';
+  const DX_ENDPOINTS = {
+    public: '/api/public/request',
+    dynamic: '/api/dynamic/request',
+    playback: '/api/playback/request',
+    user: '/api/user/request',
+  };
+  const DX_MAX_SEQ = 16384;
+  const DX_VISITOR_KEY = 'huangguo:visitor-id:v1';
+  const dxSessions = Object.create(null);
+  const dxOpening = Object.create(null);
+
+  const CURVE = {
+    p: 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffffn,
+    gx: 0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296n,
+    gy: 0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5n,
+    n: 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n,
+    b: 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604bn,
+  };
+  const modP = x => ((x % CURVE.p) + CURVE.p) % CURVE.p;
+  function modPow(base, exp, mod) {
+    let x = ((base % mod) + mod) % mod;
+    let y = 1n;
+    while (exp > 0n) {
+      if (exp & 1n) y = (y * x) % mod;
+      x = (x * x) % mod;
+      exp >>= 1n;
+    }
+    return y;
+  }
+  const J_INF = { x: 0n, y: 1n, z: 0n };
+  function jDouble(p) {
+    if (p.z === 0n || p.y === 0n) return J_INF;
+    const delta = modP(p.z * p.z);
+    const gamma = modP(p.y * p.y);
+    const beta = modP(p.x * gamma);
+    const alpha = modP(3n * modP(p.x - delta) * modP(p.x + delta));
+    const x3 = modP(alpha * alpha - 8n * beta);
+    const z3 = modP((p.y + p.z) * (p.y + p.z) - gamma - delta);
+    const y3 = modP(alpha * modP(4n * beta - x3) - 8n * modP(gamma * gamma));
+    return { x: x3, y: y3, z: z3 };
+  }
+  function jAdd(p, q) {
+    if (p.z === 0n) return q;
+    if (q.z === 0n) return p;
+    const z1z1 = modP(p.z * p.z);
+    const z2z2 = modP(q.z * q.z);
+    const u1 = modP(p.x * z2z2);
+    const u2 = modP(q.x * z1z1);
+    const s1 = modP(p.y * q.z * z2z2);
+    const s2 = modP(q.y * p.z * z1z1);
+    if (u1 === u2) return s1 === s2 ? jDouble(p) : J_INF;
+    const h = modP(u2 - u1);
+    const i = modP(4n * h * h);
+    const j = modP(h * i);
+    const r = modP(2n * (s2 - s1));
+    const v = modP(u1 * i);
+    const x3 = modP(r * r - j - 2n * v);
+    const y3 = modP(r * modP(v - x3) - 2n * s1 * j);
+    const z3 = modP(2n * p.z * q.z * h);
+    return { x: x3, y: y3, z: z3 };
+  }
+  function pointToAffine(p) {
+    if (p.z === 0n) return null;
+    const zi = modPow(p.z, CURVE.p - 2n, CURVE.p);
+    const zi2 = modP(zi * zi);
+    return { x: modP(p.x * zi2), y: modP(p.y * zi2 * zi) };
+  }
+  function pointMul(k, pt) {
+    let r = J_INF;
+    let a = { x: pt.x, y: pt.y, z: 1n };
+    let e = k;
+    while (e > 0n) {
+      if (e & 1n) r = jAdd(r, a);
+      a = jDouble(a);
+      e >>= 1n;
+    }
+    return pointToAffine(r);
+  }
+  function bytesToBig(u8) {
+    let n = 0n;
+    for (let i = 0; i < u8.length; i++) n = (n << 8n) | BigInt(u8[i]);
+    return n;
+  }
+  function bigToBytes(n, len) {
+    const out = new Uint8Array(len);
+    let v = n;
+    for (let i = len - 1; i >= 0; i--) {
+      out[i] = Number(v & 255n);
+      v >>= 8n;
+    }
+    return out;
+  }
+  const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  function b64encode(input, urlSafe) {
+    const u8 = input instanceof Uint8Array ? input : new Uint8Array(input);
+    let out = '';
+    for (let i = 0; i < u8.length; i += 3) {
+      const left = u8.length - i;
+      const n = (u8[i] << 16) | ((left > 1 ? u8[i + 1] : 0) << 8) | (left > 2 ? u8[i + 2] : 0);
+      out += B64[(n >>> 18) & 63] + B64[(n >>> 12) & 63];
+      out += left > 1 ? B64[(n >>> 6) & 63] : '=';
+      out += left > 2 ? B64[n & 63] : '=';
+    }
+    return urlSafe ? out.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '') : out;
+  }
+  function b64decode(value, urlSafe) {
+    let s = String(value || '');
+    if (urlSafe) s = s.replace(/-/g, '+').replace(/_/g, '/');
+    s = s.replace(/[^A-Za-z0-9+/]/g, '');
+    const out = new Uint8Array(Math.ceil(s.length * 3 / 4));
+    let acc = 0, bits = 0, at = 0;
+    for (let i = 0; i < s.length; i++) {
+      const v = B64.indexOf(s[i]);
+      if (v < 0) continue;
+      acc = (acc << 6) | v;
+      bits += 6;
+      if (bits >= 8) {
+        bits -= 8;
+        out[at++] = (acc >>> bits) & 255;
+      }
+    }
+    return out.subarray(0, at);
+  }
+  function joinBytes(a, b) {
+    const out = new Uint8Array(a.length + b.length);
+    out.set(a, 0);
+    out.set(b, a.length);
+    return out;
+  }
+  const enc8 = value => new TextEncoder().encode(String(value));
+  const asU8 = value => value instanceof Uint8Array ? value : new Uint8Array(value);
+  const hmac256 = (key, data) => asU8(hg.crypto.hmac('sha256', asU8(key), asU8(data)));
+  function hkdf32(ikm, salt, info) {
+    const prk = hmac256(salt, ikm);
+    return hmac256(prk, joinBytes(info, new Uint8Array([1])));
+  }
+  const hex = bytes => Array.from(bytes, x => x.toString(16).padStart(2, '0')).join('');
+  async function getVisitorId() {
+    let current = null;
+    try { current = await hg.storage.get(DX_VISITOR_KEY); } catch (_) {}
+    if (typeof current === 'string' && /^[0-9a-f]{32}$/i.test(current)) return current.toLowerCase();
+    const generated = hex(asU8(hg.crypto.randomBytes(16)));
+    try { await hg.storage.set(DX_VISITOR_KEY, generated); } catch (_) {}
+    return generated;
+  }
+  function isPublicGet(path, method) {
+    if (method !== 'GET') return false;
+    const p = String(path).split('?')[0];
+    return p === '/api/videos'
+      || /^\/api\/videos\/(category|sort|tag|user)\//.test(p)
+      || p === '/api/videos/long'
+      || p === '/api/videos/report-reasons'
+      || /^\/api\/ranks\//.test(p)
+      || p === '/api/posts'
+      || /^\/api\/posts\/(category|tag|user)\//.test(p)
+      || /^\/api\/posts\/\d+\/(adjacent|related)$/.test(p)
+      || /^\/api\/feed\//.test(p)
+      || p === '/api/home/latest'
+      || /^\/api\/search\/(hot|suggest|tags\/hot)$/.test(p)
+      || /^\/api\/site\/(categories|config|links|menus|meta|pages|sorts|transit|watermark)(\/|$)/.test(p)
+      || p === '/api/tags'
+      || p === '/api/topics'
+      || /^\/api\/topics\//.test(p)
+      || /^\/api\/users\/\d+\/stats$/.test(p);
+  }
+  function appendQuery(path, query) {
+    if (!query || typeof query !== 'object') return path;
+    const pairs = [];
+    for (const [key, value] of Object.entries(query)) {
+      if (value === undefined || value === null || value === '') continue;
+      const values = Array.isArray(value) ? value : [value];
+      for (const item of values) pairs.push(encodeURIComponent(key) + '=' + encodeURIComponent(String(item)));
+    }
+    if (!pairs.length) return path;
+    return path + (path.includes('?') ? '&' : '?') + pairs.join('&');
+  }
+  function aadBytes(info, direction, seq, ts) {
+    return enc8(info + '\n' + direction + '\n' + seq + '\n' + ts);
+  }
+
+  async function postEdgeJson(ctx, scope, envelope) {
+    const response = await hg.http.fetch({
+      url: currentBase() + DX_ENDPOINTS[scope],
+      method: 'POST',
+      headers: {
+        Origin: currentBase(),
+        Referer: currentBase() + '/',
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        'Sec-Fetch-Dest': 'empty',
+        'Sec-Fetch-Mode': 'cors',
+        'Sec-Fetch-Site': 'same-origin',
+      },
+      body: { json: envelope },
+      responseType: 'json',
+      timeoutMs: timeoutMs(ctx, 15000),
+      signal: ctx && ctx.signal,
+      retry: 0,
+    });
+    const data = response && response.data;
+    if (!response || !response.ok) {
+      if (data && data.error === 'session_expired') {
+        throw new hg.PluginError('SESSION_EXPIRED', '加密会话已过期');
+      }
+      throw httpError(response ? response.status : 0);
+    }
+    return data;
+  }
+
+  async function openDxSession(scope, ctx) {
+    let scalar = bytesToBig(asU8(hg.crypto.randomBytes(32))) % CURVE.n;
+    if (scalar === 0n) scalar = 1n;
+    const publicPoint = pointMul(scalar, { x: CURVE.gx, y: CURVE.gy });
+    if (!publicPoint) throw new hg.PluginError('CRYPTO_ERROR', 'P-256 公钥生成失败');
+    const clientPublic = joinBytes(new Uint8Array([4]), joinBytes(bigToBytes(publicPoint.x, 32), bigToBytes(publicPoint.y, 32)));
+    const hello = await postEdgeJson(ctx, scope, {
+      v: 1,
+      type: 'hello',
+      client_pub: b64encode(clientPublic, true),
+    });
+    if (!hello || hello.v !== 1 || hello.type !== 'hello' || !hello.server_pub || !hello.salt
+      || !hello.kid || !hello.sid || !hello.site
+      || !Number.isFinite(Number(hello.server_time)) || !Number.isFinite(Number(hello.expires_at))) {
+      throw new hg.PluginError('UPSTREAM_CHANGED', '黄果加密握手响应无效');
+    }
+    const serverRaw = b64decode(hello.server_pub, true);
+    if (serverRaw.length !== 65 || serverRaw[0] !== 4) {
+      throw new hg.PluginError('UPSTREAM_CHANGED', '黄果握手公钥格式无效');
+    }
+    const serverPoint = { x: bytesToBig(serverRaw.subarray(1, 33)), y: bytesToBig(serverRaw.subarray(33, 65)) };
+    if (serverPoint.x >= CURVE.p || serverPoint.y >= CURVE.p
+      || modP(serverPoint.y * serverPoint.y - (serverPoint.x * serverPoint.x * serverPoint.x - 3n * serverPoint.x + CURVE.b)) !== 0n) {
+      throw new hg.PluginError('UPSTREAM_CHANGED', '黄果握手公钥不在 P-256 曲线上');
+    }
+    const sharedPoint = pointMul(scalar, serverPoint);
+    if (!sharedPoint) throw new hg.PluginError('CRYPTO_ERROR', 'P-256 共享密钥计算失败');
+    const salt = b64decode(hello.salt, true);
+    if (salt.length !== 32) throw new hg.PluginError('UPSTREAM_CHANGED', '黄果握手 salt 长度不正确');
+    const shared = bigToBytes(sharedPoint.x, 32);
+    const info = [DX_PROTO, scope, String(hello.site), String(hello.kid), String(hello.sid)].join('\n');
+    const now = Math.floor(Date.now() / 1000);
+    const expiresIn = Number(hello.expires_at) - Number(hello.server_time);
+    if (expiresIn <= 0 || expiresIn > 600) throw new hg.PluginError('UPSTREAM_CHANGED', '黄果加密会话有效期异常');
+    const session = {
+      kid: String(hello.kid),
+      sid: String(hello.sid),
+      info,
+      offset: Number(hello.server_time) - now,
+      expiresAt: now + expiresIn,
+      sequence: 0,
+      requestKey: hkdf32(shared, salt, enc8(info + '\nreq')),
+      responseKey: hkdf32(shared, salt, enc8(info + '\nres')),
+    };
+    dxSessions[scope] = session;
+    return session;
+  }
+
+  async function getDxSession(scope, ctx) {
+    const now = Math.floor(Date.now() / 1000);
+    const current = dxSessions[scope];
+    if (current && current.expiresAt > now + 5 && current.sequence < DX_MAX_SEQ) return current;
+    if (!dxOpening[scope]) {
+      dxOpening[scope] = openDxSession(scope, ctx).finally(() => { dxOpening[scope] = null; });
+    }
+    return dxOpening[scope];
+  }
+
+  async function dxCall(ctx, scope, method, path, body, attempt = 0) {
+    const session = await getDxSession(scope, ctx);
+    const seq = ++session.sequence;
+    if (seq > DX_MAX_SEQ) {
+      delete dxSessions[scope];
+      if (attempt < 1) return dxCall(ctx, scope, method, path, body, attempt + 1);
+      throw new hg.PluginError('UPSTREAM_ERROR', '黄果加密会话序号超限');
+    }
+    const ts = Math.floor(Date.now() / 1000) + session.offset;
+    const iv = new Uint8Array(12);
+    iv[8] = (seq >>> 24) & 255;
+    iv[9] = (seq >>> 16) & 255;
+    iv[10] = (seq >>> 8) & 255;
+    iv[11] = seq & 255;
+    const requestBody = body === undefined ? '' : b64encode(enc8(JSON.stringify(body)), false);
+    const packet = {
+      method,
+      path,
+      body: requestBody,
+      content_type: body === undefined ? '' : 'application/json',
+      visitor_id: await getVisitorId(),
+      channel_code: '',
+    };
+    const plain = enc8(JSON.stringify({ request: packet }));
+    const cipher = asU8(hg.crypto.aesEncrypt({
+      mode: 'gcm',
+      key: session.requestKey,
+      iv,
+      aad: aadBytes(session.info, 'req', seq, ts),
+    }, plain));
+    let outer;
+    try {
+      outer = await postEdgeJson(ctx, scope, {
+        v: 1,
+        type: 'call',
+        kid: session.kid,
+        sid: session.sid,
+        seq,
+        ts,
+        ciphertext: b64encode(cipher, true),
+      });
+    } catch (error) {
+      if (error && error.code === 'SESSION_EXPIRED') {
+        delete dxSessions[scope];
+        if (attempt < 1) return dxCall(ctx, scope, method, path, body, attempt + 1);
+      }
+      throw error;
+    }
+    if (!outer || outer.v !== 1 || outer.type !== 'result'
+      || outer.kid !== session.kid || outer.sid !== session.sid
+      || Number(outer.seq) !== seq || Number(outer.ts) !== ts || !outer.ciphertext) {
+      delete dxSessions[scope];
+      throw new hg.PluginError('UPSTREAM_CHANGED', '黄果加密响应校验失败');
+    }
+    let decoded;
+    try {
+      decoded = asU8(hg.crypto.aesDecrypt({
+        mode: 'gcm',
+        key: session.responseKey,
+        iv,
+        aad: aadBytes(session.info, 'res', seq, ts),
+      }, b64decode(outer.ciphertext, true)));
+    } catch (_) {
+      delete dxSessions[scope];
+      throw new hg.PluginError('UPSTREAM_CHANGED', '黄果加密响应解密失败');
+    }
+    let inner;
+    try {
+      inner = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(decoded));
+    } catch (_) {
+      throw new hg.PluginError('UPSTREAM_CHANGED', '黄果加密响应正文不是有效 JSON');
+    }
+    const innerStatus = Number(inner.status);
+    const responseText = inner.body ? new TextDecoder('utf-8').decode(b64decode(inner.body, false)) : '';
+    if (innerStatus !== 200) {
+      let message = '黄果业务接口返回 HTTP ' + innerStatus;
+      try {
+        const parsedError = JSON.parse(responseText);
+        if (parsedError && parsedError.msg) message += '：' + parsedError.msg;
+        else if (parsedError && parsedError.error) message += '：' + parsedError.error;
+      } catch (_) {}
+      throw new hg.PluginError(innerStatus === 401 ? 'AUTH_REQUIRED' : 'UPSTREAM_ERROR', message);
+    }
+    if (!responseText) return null;
+    try { return JSON.parse(responseText); }
+    catch (_) { return responseText; }
+  }
+
   async function apiGet(ctx, path, { query } = {}) {
+    const fullPath = appendQuery(path, query);
+    if (!isPublicGet(path, 'GET')) {
+      return unwrap(await dxCall(ctx, 'dynamic', 'GET', fullPath, undefined));
+    }
     const response = await hg.http.fetch({
       url: currentBase() + path,
       query,
       responseType: 'json',
       timeoutMs: timeoutMs(ctx, 15000),
-      signal: ctx.signal,
+      signal: ctx && ctx.signal,
       retry: 1,
     });
     if (!response.ok) throw httpError(response.status);
     return unwrap(response.data);
   }
 
-  async function apiPost(ctx, path, body) {
-    const response = await hg.http.fetch({
-      url: currentBase() + path,
-      method: 'POST',
-      body: { json: body || {} },
-      responseType: 'json',
-      timeoutMs: timeoutMs(ctx, 15000),
-      signal: ctx.signal,
-    });
-    if (response.status === 404 || response.status === 405) {
-      throw new hg.PluginError('UNSUPPORTED', '上游不支持播放接口');
-    }
-    if (!response.ok) throw httpError(response.status);
-    return unwrap(response.data);
+  async function apiPost(ctx, path, body = {}) {
+    return unwrap(await dxCall(ctx, 'playback', 'POST', path, body));
   }
 
   /* ───────── 发布页镜像解析（JS-as-data，绝不执行远端脚本） ───────── */
@@ -416,43 +767,8 @@ export default hg => {
     return !!data && Array.isArray(data.items) && data.items.every(item => cardOf(item) !== null);
   }
 
-  async function listEndpoints(params, ctx) {
-    const fixed = [{ id: 'main', label: '主站（固定线路）', url: MAIN }];
-    if (!params.refresh) {
-      const cached = await hg.storage.get(ENDPOINTS_KEY);
-      if (Array.isArray(cached) && cached.length) {
-        return cached;
-      }
-    }
-    const results = await Promise.allSettled(PUBLISH_PAGES.map(page => mirrorsFromPage(page, ctx)));
-    const cancelled = results.find(r => r.status === 'rejected' && r.reason && r.reason.code === 'CANCELLED');
-    if (cancelled) throw cancelled.reason;
-    timeoutMs(ctx, PAGE_TIMEOUT_MS);
-    const lists = results.filter(r => r.status === 'fulfilled').map(r => r.value);
-    const hosts = mergeMirrors(lists);
-    if (!hosts.length) {
-      const errors = results
-        .filter(r => r.status === 'rejected')
-        .map(r => String((r.reason && r.reason.message) || r.reason))
-        .join('；');
-      console.warn('[huanguo] 镜像刷新失败：', errors || '发布页无可用镜像');
-      return fixed; // 无缓存且刷新失败时仍返回固定主站，保证列表非空
-    }
-    const probeBudget = ctx.deadline === null
-      ? PROBE_TIMEOUT_MS
-      : Math.min(PROBE_TIMEOUT_MS, Math.floor(ctx.deadline - Date.now()) - PROBE_RESERVE_MS);
-    const candidates = hosts.slice(0, PROBE_MAX);
-    const probes = probeBudget > 0
-      ? await Promise.allSettled(candidates.map(host => probeMirror(host, ctx, probeBudget)))
-      : [];
-    const stopped = probes.find(r => r.status === 'rejected' && r.reason && r.reason.code === 'CANCELLED');
-    if (stopped) throw stopped.reason;
-    timeoutMs(ctx, PAGE_TIMEOUT_MS);
-    const available = new Set(candidates.filter((host, i) => probes[i]?.status === 'fulfilled' && probes[i].value));
-    const endpoints = hosts.filter(host => available.has(host)).map(hostToEndpoint)
-      .concat(fixed, hosts.filter(host => !available.has(host)).map(hostToEndpoint));
-    await hg.storage.set(ENDPOINTS_KEY, endpoints, { ttlSec: ENDPOINTS_TTL_SEC });
-    return endpoints;
+  async function listEndpoints() {
+    return [{ id: 'main', label: '黄果官网（固定线路）', url: MAIN }];
   }
 
   /* ───────── 数据映射 ───────── */
@@ -692,7 +1008,7 @@ export default hg => {
     if (!info || typeof info !== 'object') return null;
     const streams = (info.streams && typeof info.streams === 'object') ? info.streams : {};
     const pick = v => (typeof v === 'string' && v.trim() ? v.trim() : null);
-    const main = pick(info.video_url) || pick(streams.main);
+    const main = pick(info.video_url) || pick(streams.main) || pick(streams.preview);
     const hevc = pick(info.video_url_hevc) || pick(streams.hevc);
     if (!main && !hevc) return null;
     return { main, hevc, duration: info.duration };
@@ -704,16 +1020,8 @@ export default hg => {
     if (!Number.isInteger(vid) || vid <= 0 || !Number.isInteger(ep) || ep <= 0) {
       throw new hg.PluginError('INVALID_ARGUMENT', '无效的作品或分集 ID');
     }
-    let play = null;
-    try {
-      play = normalizePlay(await apiPost(ctx, `/api/videos/${vid}/episodes/${ep}/playback`));
-    } catch (error) {
-      if (error.code !== 'UNSUPPORTED') throw error;
-    }
-    if (!play) {
-      play = normalizePlay(await apiGet(ctx, `/api/videos/${vid}/play`, { query: { ep, page_texts: 0 } }));
-    }
-    if (!play) throw new hg.PluginError('UPSTREAM_CHANGED', '上游没有返回可识别的播放地址');
+    const play = normalizePlay(await apiPost(ctx, `/api/videos/${vid}/episodes/${ep}/playback`, {}));
+    if (!play) throw new hg.PluginError('UPSTREAM_CHANGED', '黄果播放接口没有返回有效的 streams.main / streams.hevc 地址');
     const candidates = [];
     if (play.main) candidates.push({ url: play.main, codec: 'h264', label: '标准' });
     if (play.hevc) candidates.push({ url: play.hevc, codec: 'hevc', label: 'HEVC' });
