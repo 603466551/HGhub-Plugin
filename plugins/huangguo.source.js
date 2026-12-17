@@ -1,16 +1,10 @@
 /**
- * 黄果短剧内容源（HGhub HPP 1.0 插件）
+ * 黄果短剧 HGhub 内容源
  *
- * 站点线路逻辑移植自 HGhubX 客户端：
- * - 优先使用内容接口验证可用的镜像，固定主站 https://huangguoai.com 始终保留；
- * - 镜像线路从两个地址发布页（huangguoai.pages.dev / huang-guo.pages.dev）的
- *   publish.js 中以「JS-as-data」方式解析（词法器只接受顶层字面量字符串数组
- *   `urls` / `subdomains`，绝不执行远端脚本），交错去重后与主站合并；
- * - `.ai` 导航页、内网/回环后缀、字面 IP 一律排除。
- *
- * 封面为 AES-128-CBC 密文（key/iv 与客户端一致），经宿主原生 aes-cbc 变换解密。
- * 播放地址来自 POST /api/videos/{id}/episodes/{ep}/playback（streams.main/hevc），
- * 主接口不支持或成功响应无可识别地址时，回退旧接口 GET /api/videos/{id}/play。
+ * 官网：https://huangguoai.com
+ * 按站点当前 dx150-edge-v1 规则分配 public / dynamic / playback 通道。
+ * 播放地址必须通过 playback 加密通道获取，不再使用旧的空 video_url 接口。
+ * 图片封面继续使用站点公开的 AES-128-CBC 图片协议。
  */
 
 export const meta = {
@@ -473,19 +467,8 @@ export default hg => {
 
   async function apiGet(ctx, path, { query } = {}) {
     const fullPath = appendQuery(path, query);
-    if (!isPublicGet(path, 'GET')) {
-      return unwrap(await dxCall(ctx, 'dynamic', 'GET', fullPath, undefined));
-    }
-    const response = await hg.http.fetch({
-      url: currentBase() + path,
-      query,
-      responseType: 'json',
-      timeoutMs: timeoutMs(ctx, 15000),
-      signal: ctx && ctx.signal,
-      retry: 1,
-    });
-    if (!response.ok) throw httpError(response.status);
-    return unwrap(response.data);
+    const scope = isPublicGet(path, 'GET') ? 'public' : 'dynamic';
+    return unwrap(await dxCall(ctx, scope, 'GET', fullPath, undefined));
   }
 
   async function apiPost(ctx, path, body = {}) {
