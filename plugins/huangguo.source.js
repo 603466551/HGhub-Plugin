@@ -10,10 +10,11 @@
 export const meta = {
   id: 'huangguo.source',
   name: '黄果短剧',
-  version: '1.3.0',
+  version: '1.4.0',
   updateUrl: 'https://cdn.jsdelivr.net/gh/603466551/HGhub-Plugin@main/plugins/huangguo.source.js',
   protocol: 1,
   kind: 'source',
+  timeouts: { read: 30, playback: 60 },
   mature: true,
   defaultHeaders: {
     Referer: 'https://huangguoai.com/',
@@ -26,6 +27,21 @@ export const meta = {
 
 const MAIN = 'https://huangguoai.com';
 const MAIN_HOST = 'huangguoai.com';
+// 官方最新地址页当前公布的可用线路；主线路失败时自动切换。
+const API_BASES = [
+  'https://f17d8.gcnvuvpqf.cc',
+  'https://d2f1636icqru0f.cloudfront.net',
+  'https://46a98.tzxlhplk.cc',
+  MAIN,
+  'https://d2prlw64zv3q3a.cloudfront.net',
+  'https://btgfbp.gcnvuvpqf.cc',
+  'https://fdu.gcnvuvpqf.cc',
+  'https://619ad.spvozikpe.cc',
+];
+const API_BASE_SET = new Set(API_BASES);
+const API_BASE_ATTEMPTS = 4;
+const EDGE_REQUEST_TIMEOUT_MS = 3500;
+const DX_ACTIVE_BASE_KEY = 'huangguo:active-api-base:v1';
 const PUBLISH_PAGES = ['https://huangguoai.pages.dev/', 'https://huang-guo.pages.dev/'];
 const MIRROR_MAX = 60;                 // 线路总数上限（含主站）
 const PUBLISH_ARRAY_MAX = 256;         // 发布脚本单个数组的长度上限
@@ -57,7 +73,9 @@ export default hg => {
 
   const imageRef = url => {
     const value = str(url);
-    return value && /^https:\/\//i.test(value) ? { url: value, transform: COVER_TRANSFORM } : null;
+    if (!value) return null;
+    const resolved = /^https:\/\//i.test(value) ? value : (value.startsWith('/') ? currentBase() + value : null);
+    return resolved ? { url: resolved, transform: COVER_TRANSFORM } : null;
   };
 
   const cursorPage = params => {
@@ -75,7 +93,8 @@ export default hg => {
 
   /* ───────── 站点线路（当前选择由宿主保存，经 hg.endpoint 读取） ───────── */
 
-  const currentBase = () => MAIN;
+  let activeBase = API_BASES[0];
+  const currentBase = () => activeBase;
 
   const timeoutMs = (ctx, maximum) => {
     const deadline = ctx && Number.isFinite(ctx.deadline) ? ctx.deadline : null;
@@ -290,13 +309,13 @@ export default hg => {
     return enc8(info + '\n' + direction + '\n' + seq + '\n' + ts);
   }
 
-  async function postEdgeJson(ctx, scope, envelope) {
+  async function postEdgeJson(ctx, base, scope, envelope) {
     const response = await hg.http.fetch({
-      url: currentBase() + DX_ENDPOINTS[scope],
+      url: base + DX_ENDPOINTS[scope],
       method: 'POST',
       headers: {
-        Origin: currentBase(),
-        Referer: currentBase() + '/',
+        Origin: base,
+        Referer: base + '/',
         Accept: 'application/json',
         'Content-Type': 'application/json',
         'Sec-Fetch-Dest': 'empty',
@@ -305,7 +324,7 @@ export default hg => {
       },
       body: { json: envelope },
       responseType: 'json',
-      timeoutMs: timeoutMs(ctx, 15000),
+      timeoutMs: timeoutMs(ctx, EDGE_REQUEST_TIMEOUT_MS),
       signal: ctx && ctx.signal,
       retry: 0,
     });
@@ -319,13 +338,13 @@ export default hg => {
     return data;
   }
 
-  async function openDxSession(scope, ctx) {
+  async function openDxSession(base, scope, ctx) {
     let scalar = bytesToBig(asU8(hg.crypto.randomBytes(32))) % CURVE.n;
     if (scalar === 0n) scalar = 1n;
     const publicPoint = pointMul(scalar, { x: CURVE.gx, y: CURVE.gy });
     if (!publicPoint) throw new hg.PluginError('CRYPTO_ERROR', 'P-256 公钥生成失败');
     const clientPublic = joinBytes(new Uint8Array([4]), joinBytes(bigToBytes(publicPoint.x, 32), bigToBytes(publicPoint.y, 32)));
-    const hello = await postEdgeJson(ctx, scope, {
+    const hello = await postEdgeJson(ctx, base, scope, {
       v: 1,
       type: 'hello',
       client_pub: b64encode(clientPublic, true),
@@ -363,26 +382,29 @@ export default hg => {
       requestKey: hkdf32(shared, salt, enc8(info + '\nreq')),
       responseKey: hkdf32(shared, salt, enc8(info + '\nres')),
     };
-    dxSessions[scope] = session;
+    const sessionKey = base + '|' + scope;
+    dxSessions[sessionKey] = session;
     return session;
   }
 
-  async function getDxSession(scope, ctx) {
+  async function getDxSession(base, scope, ctx) {
+    const sessionKey = base + '|' + scope;
     const now = Math.floor(Date.now() / 1000);
-    const current = dxSessions[scope];
+    const current = dxSessions[sessionKey];
     if (current && current.expiresAt > now + 5 && current.sequence < DX_MAX_SEQ) return current;
-    if (!dxOpening[scope]) {
-      dxOpening[scope] = openDxSession(scope, ctx).finally(() => { dxOpening[scope] = null; });
+    if (!dxOpening[sessionKey]) {
+      dxOpening[sessionKey] = openDxSession(base, scope, ctx).finally(() => { dxOpening[sessionKey] = null; });
     }
-    return dxOpening[scope];
+    return dxOpening[sessionKey];
   }
 
-  async function dxCall(ctx, scope, method, path, body, attempt = 0) {
-    const session = await getDxSession(scope, ctx);
+  async function dxCall(ctx, base, scope, method, path, body, attempt = 0) {
+    const sessionKey = base + '|' + scope;
+    const session = await getDxSession(base, scope, ctx);
     const seq = ++session.sequence;
     if (seq > DX_MAX_SEQ) {
-      delete dxSessions[scope];
-      if (attempt < 1) return dxCall(ctx, scope, method, path, body, attempt + 1);
+      delete dxSessions[sessionKey];
+      if (attempt < 1) return dxCall(ctx, base, scope, method, path, body, attempt + 1);
       throw new hg.PluginError('UPSTREAM_ERROR', '黄果加密会话序号超限');
     }
     const ts = Math.floor(Date.now() / 1000) + session.offset;
@@ -409,7 +431,7 @@ export default hg => {
     }, plain));
     let outer;
     try {
-      outer = await postEdgeJson(ctx, scope, {
+      outer = await postEdgeJson(ctx, base, scope, {
         v: 1,
         type: 'call',
         kid: session.kid,
@@ -420,15 +442,15 @@ export default hg => {
       });
     } catch (error) {
       if (error && error.code === 'SESSION_EXPIRED') {
-        delete dxSessions[scope];
-        if (attempt < 1) return dxCall(ctx, scope, method, path, body, attempt + 1);
+        delete dxSessions[sessionKey];
+        if (attempt < 1) return dxCall(ctx, base, scope, method, path, body, attempt + 1);
       }
       throw error;
     }
     if (!outer || outer.v !== 1 || outer.type !== 'result'
       || outer.kid !== session.kid || outer.sid !== session.sid
       || Number(outer.seq) !== seq || Number(outer.ts) !== ts || !outer.ciphertext) {
-      delete dxSessions[scope];
+      delete dxSessions[sessionKey];
       throw new hg.PluginError('UPSTREAM_CHANGED', '黄果加密响应校验失败');
     }
     let decoded;
@@ -440,7 +462,7 @@ export default hg => {
         aad: aadBytes(session.info, 'res', seq, ts),
       }, b64decode(outer.ciphertext, true)));
     } catch (_) {
-      delete dxSessions[scope];
+      delete dxSessions[sessionKey];
       throw new hg.PluginError('UPSTREAM_CHANGED', '黄果加密响应解密失败');
     }
     let inner;
@@ -465,14 +487,62 @@ export default hg => {
     catch (_) { return responseText; }
   }
 
+  async function getBaseCandidates() {
+    let preferred = activeBase;
+    try {
+      const saved = await hg.storage.get(DX_ACTIVE_BASE_KEY);
+      if (typeof saved === 'string' && API_BASE_SET.has(saved)) preferred = saved;
+    } catch (_) {}
+    const out = [];
+    for (const base of [preferred, ...API_BASES]) if (!out.includes(base)) out.push(base);
+    return out.slice(0, API_BASE_ATTEMPTS);
+  }
+
+  function retryableEndpointError(error, ctx) {
+    if (!error || error.code === 'CANCELLED') return false;
+    if (error.code === 'TIMEOUT') {
+      const deadline = ctx && Number.isFinite(ctx.deadline) ? ctx.deadline : null;
+      return deadline === null || deadline - Date.now() > 750;
+    }
+    if (error.code === 'NETWORK' || error.code === 'RATE_LIMITED') return true;
+    if (error.code === 'UPSTREAM_ERROR') {
+      return /HTTP (?:0|403|408|425|429|500|502|503|504)\b/.test(String(error.message || ''));
+    }
+    return false;
+  }
+
+  async function apiRequest(ctx, scope, method, path, body) {
+    const bases = await getBaseCandidates();
+    let lastError = null;
+    const attempted = [];
+    for (const base of bases) {
+      attempted.push(base);
+      activeBase = base;
+      try {
+        const result = await dxCall(ctx, base, scope, method, path, body);
+        try { await hg.storage.set(DX_ACTIVE_BASE_KEY, base); } catch (_) {}
+        return unwrap(result);
+      } catch (error) {
+        lastError = error;
+        delete dxSessions[base + '|' + scope];
+        delete dxOpening[base + '|' + scope];
+        console.warn('[huangguo] API线路失败：', base, error && error.code, (error && error.message) || error);
+        if (!retryableEndpointError(error, ctx)) throw error;
+      }
+    }
+    const detail = lastError && lastError.message ? lastError.message : '未知网络错误';
+    const code = lastError && lastError.code ? lastError.code : 'UPSTREAM_ERROR';
+    throw new hg.PluginError(code, '黄果已自动尝试多条官方线路仍无法连接；线路：' + attempted.join('、') + '；最后错误：' + detail);
+  }
+
   async function apiGet(ctx, path, { query } = {}) {
     const fullPath = appendQuery(path, query);
     const scope = isPublicGet(path, 'GET') ? 'public' : 'dynamic';
-    return unwrap(await dxCall(ctx, scope, 'GET', fullPath, undefined));
+    return apiRequest(ctx, scope, 'GET', fullPath, undefined);
   }
 
   async function apiPost(ctx, path, body = {}) {
-    return unwrap(await dxCall(ctx, 'playback', 'POST', path, body));
+    return apiRequest(ctx, 'playback', 'POST', path, body);
   }
 
   /* ───────── 发布页镜像解析（JS-as-data，绝不执行远端脚本） ───────── */
@@ -880,20 +950,21 @@ export default hg => {
   /* ───────── 能力：home ───────── */
 
   async function getSections(params, ctx) {
-    const latest = await apiGet(ctx, '/api/videos', { query: { page: 1, size: LIST_SIZE } });
+    // 官网首页的现行接口是 /api/home；一次请求即可拿到精选、最新和分类推荐。
+    const data = await apiGet(ctx, '/api/home');
+    if (!data || typeof data !== 'object') throw new hg.PluginError('UPSTREAM_CHANGED', '首页数据结构无效');
     const sections = [];
-    const latestItems = pageOf(latest, cardOf).items;
-    if (latestItems.length) {
-      sections.push({ id: 'latest', title: '最新上线', layout: 'row', items: latestItems, more: true });
-    }
-    try {
-      const hot = await apiGet(ctx, '/api/ranks/hot');
-      const hotList = Array.isArray(hot) ? hot : (hot && Array.isArray(hot.items) ? hot.items : []);
-      const hotItems = hotList.map(cardOf).filter(Boolean).slice(0, LIST_SIZE);
-      if (hotItems.length) sections.push({ id: 'hot', title: '热门榜单', layout: 'row', items: hotItems });
-    } catch (error) {
-      if (isControlError(error)) throw error;
-      console.warn('[huanguo] 热门榜获取失败：', (error && error.message) || error);
+    const featured = Array.isArray(data.featured) ? data.featured.map(cardOf).filter(Boolean) : [];
+    const latest = Array.isArray(data.latest) ? data.latest.map(cardOf).filter(Boolean) : [];
+    if (featured.length) sections.push({ id: 'featured', title: '精选推荐', layout: 'row', items: featured.slice(0, LIST_SIZE) });
+    if (latest.length) sections.push({ id: 'latest', title: '最近更新', layout: 'row', items: latest.slice(0, LIST_SIZE), more: true });
+    const groups = Array.isArray(data.cate_rec) ? data.cate_rec : [];
+    for (const group of groups.slice(0, 4)) {
+      const items = Array.isArray(group && group.videos) ? group.videos.map(cardOf).filter(Boolean) : [];
+      if (items.length) {
+        const id = str(group.cate_id) || String(sections.length);
+        sections.push({ id: 'category-' + id, title: str(group.cate_name) || '分类推荐', layout: 'row', items: items.slice(0, LIST_SIZE) });
+      }
     }
     if (!sections.length) throw new hg.PluginError('UPSTREAM_CHANGED', '首页数据不可用');
     return { items: sections, next: null };
@@ -902,8 +973,15 @@ export default hg => {
   async function listSection(params, ctx) {
     if (params.sectionId !== 'latest') throw new hg.PluginError('NOT_FOUND', '未知分区');
     const page = cursorPage(params);
-    const data = await apiGet(ctx, '/api/videos', { query: { page, size: LIST_SIZE } });
-    return pageOf(data, cardOf);
+    const data = await apiGet(ctx, '/api/home/latest', { query: { page, size: LIST_SIZE } });
+    if (!data || !Array.isArray(data.items)) throw new hg.PluginError('UPSTREAM_CHANGED', '最近更新列表结构已变化');
+    const items = data.items.map(cardOf).filter(Boolean).slice(0, LIST_SIZE);
+    const total = Number(data.total);
+    const size = Number(data.size) > 0 ? Number(data.size) : LIST_SIZE;
+    const pages = total > 0 ? Math.ceil(total / size) : (items.length >= size ? page + 1 : page);
+    const out = { items, next: page < pages ? nextPage(page) : null };
+    if (Number.isFinite(total) && total > 0) out.total = total;
+    return out;
   }
 
   const home = { getSections, listSection };
@@ -912,7 +990,7 @@ export default hg => {
 
   async function feedList(params, ctx) {
     const page = cursorPage(params);
-    const data = await apiGet(ctx, '/api/videos', { query: { page, size: LIST_SIZE } });
+    const data = await apiGet(ctx, '/api/feed/recommend', { query: { page, size: LIST_SIZE } });
     const result = pageOf(data, cardOf);
     for (const item of result.items) item.entryEpisodeId = '1';
     return result;
